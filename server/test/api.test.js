@@ -372,6 +372,60 @@ describe('CMS: projects, products, insights', () => {
   });
 });
 
+describe('review fixes', () => {
+  test('long article (60 KB, Hindi) can be saved through multipart like the admin editor does', async () => {
+    const content = 'नमस्ते दुनिया '.repeat(1500).slice(0, 20000); // ~55 KB UTF-8
+    const res = await request(app)
+      .post('/api/insights')
+      .set(auth())
+      .field('title', 'Long article')
+      .field('tag', 'AI')
+      .field('summary', 'Long')
+      .field('content', content);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.data.content.length, content.trim().length);
+    await request(app).delete(`/api/insights/${res.body.data._id}`).set(auth());
+  });
+
+  test('over-long text is rejected with 400, not silently cut', async () => {
+    const res = await request(app).post('/api/contact').send({ name: 'Long', email: 'l@x.co', message: 'x'.repeat(2001) });
+    assert.equal(res.status, 400);
+    assert.match(res.body.message, /Message is too long/);
+    const many = await request(app).post('/api/jobs').set(auth()).send({ title: 'T', location: 'L', description: 'D', requirements: Array.from({ length: 31 }, (_, i) => `r${i}`) });
+    assert.equal(many.status, 400);
+  });
+
+  test('applications after the job deadline are refused', async () => {
+    const job = await request(app).post('/api/jobs').set(auth()).send({ title: 'Expired', location: 'L', description: 'D', deadline: '2020-01-01' });
+    const res = await request(app)
+      .post('/api/applications')
+      .field('jobId', job.body.data._id)
+      .field('applicantName', 'Late')
+      .field('email', 'late@example.in')
+      .field('phone', '9876543210')
+      .attach('resume', Buffer.from('%PDF'), { filename: 'cv.pdf', contentType: 'application/pdf' });
+    assert.equal(res.status, 400);
+    await request(app).delete(`/api/jobs/${job.body.data._id}`).set(auth());
+  });
+
+  test('CORS allows Cloudflare preview subdomains only', async () => {
+    const ok = await request(app).get('/api/jobs').set('Origin', 'https://3f2a1b.tattva-tech.pages.dev');
+    assert.equal(ok.status, 200);
+    for (const bad of ['https://evil-tattva-tech.pages.dev', 'https://a.b.tattva-tech.pages.dev', 'http://x.tattva-tech.pages.dev', 'https://tattva-tech.pages.dev.evil.com']) {
+      assert.equal((await request(app).get('/api/jobs').set('Origin', bad)).status, 403, bad);
+    }
+  });
+
+  test('errors carrying a status (e.g. rejected upload) keep it', async () => {
+    const { errorHandler } = await import('../middleware/errorHandler.js');
+    let sent;
+    const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { sent = b; } };
+    errorHandler(Object.assign(new Error('Upload failed: Invalid image file'), { status: 400 }), { method: 'POST', originalUrl: '/x' }, res, () => {});
+    assert.equal(res.statusCode, 400);
+    assert.equal(sent.message, 'Upload failed: Invalid image file');
+  });
+});
+
 describe('password change', () => {
   test('rejects short passwords and wrong current password', async () => {
     assert.equal((await request(app).post('/api/auth/change-password').set(auth()).send({ currentPassword: ADMIN.password, newPassword: 'short' })).status, 400);
@@ -391,7 +445,19 @@ describe('password change', () => {
 });
 
 describe('rate limits', () => {
-  test('login is limited after 10 attempts', async () => {
+  test('contact limit counts only accepted messages', async () => {
+    process.env.RATE_LIMIT_IN_TESTS = '1';
+    try {
+      for (let i = 0; i < 25; i++) {
+        const r = await request(app).post('/api/contact').send({ name: 'T', email: 'bad' });
+        assert.equal(r.status, 400); // typos never lead to 429
+      }
+    } finally {
+      delete process.env.RATE_LIMIT_IN_TESTS;
+    }
+  });
+
+  test('login is limited after 10 failed attempts', async () => {
     process.env.RATE_LIMIT_IN_TESTS = '1';
     try {
       const codes = [];

@@ -9,15 +9,21 @@ export const notFound = (req, res, next) => {
 // Internal details (stack, driver messages) are only shown in local development.
 // eslint-disable-next-line no-unused-vars
 export const errorHandler = (err, req, res, next) => {
-  let status = res.statusCode && res.statusCode !== 200 ? res.statusCode : 500;
+  let status = Number(err.status || err.statusCode) || (res.statusCode && res.statusCode !== 200 ? res.statusCode : 500);
+  if (status < 400 || status > 599) status = 500;
   let message = err.message || 'Internal Server Error';
 
   if (err instanceof multer.MulterError) {
     status = 400;
+    const mb = Math.round((req.uploadLimitBytes || 4 * 1024 * 1024) / (1024 * 1024));
     message =
-      err.code === 'LIMIT_FILE_SIZE'
-        ? `File is too large. Maximum size is ${Math.round((req.uploadLimitBytes || 4 * 1024 * 1024) / (1024 * 1024))} MB.`
-        : 'Upload rejected. Please attach a single valid file.';
+      {
+        LIMIT_FILE_SIZE: `File is too large. Maximum size is ${mb} MB.`,
+        LIMIT_FIELD_VALUE: 'One of the text fields is too long.',
+        LIMIT_FIELD_COUNT: 'Too many form fields.',
+        LIMIT_FILE_COUNT: 'Please attach only one file.',
+        LIMIT_UNEXPECTED_FILE: 'Unexpected file field. Please attach a single valid file.',
+      }[err.code] || 'Upload rejected. Please attach a single valid file.';
   } else if (err.isUploadValidation) {
     status = 400;
   } else if (err.name === 'ValidationError' && err.errors) {

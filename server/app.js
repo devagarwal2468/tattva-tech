@@ -14,7 +14,7 @@ import adminRoutes from './routes/admin.routes.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 import { apiLimiter } from './middleware/rateLimits.js';
 import { connectDB, dbState } from './config/db.js';
-import { getAllowedOrigins } from './config/env.js';
+import { getAllowedOrigins, isAllowedOrigin } from './config/env.js';
 
 const app = express();
 
@@ -30,7 +30,7 @@ app.use(
     origin(origin, callback) {
       // Requests without an Origin header (curl, server-to-server, health checks) are allowed;
       // they cannot carry a visitor's browser session anyway (auth is a Bearer token).
-      if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ''))) return callback(null, true);
+      if (!origin || isAllowedOrigin(origin, allowedOrigins)) return callback(null, true);
       return callback(new Error('Not allowed by CORS'));
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

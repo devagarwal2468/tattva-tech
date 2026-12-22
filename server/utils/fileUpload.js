@@ -70,13 +70,23 @@ class CloudinaryStorage {
     } catch (err) {
       return cb(err);
     }
+    let done = false;
+    const finish = (err, info) => {
+      if (done) return;
+      done = true;
+      cb(err, info);
+    };
     const upload = cloudinary.uploader.upload_stream(options, (err, result) => {
-      if (err) return cb(Object.assign(new Error(`Upload failed: ${err.message}`), { status: 502 }));
-      cb(null, { path: result.secure_url, filename: result.public_id, size: result.bytes });
+      if (err) {
+        // Cloudinary 4xx = the file itself was rejected (bad/corrupt image) -> tell the admin.
+        const status = err.http_code >= 400 && err.http_code < 500 ? 400 : 502;
+        return finish(Object.assign(new Error(`Upload failed: ${err.message}`), { status }));
+      }
+      finish(null, { path: result.secure_url, filename: result.public_id, size: result.bytes });
     });
     file.stream.on('error', (err) => {
       upload.destroy?.(err);
-      cb(err);
+      finish(err);
     });
     file.stream.pipe(upload);
   }
@@ -146,7 +156,8 @@ const testStorage = {
 };
 const storageFor = (real) => (process.env.NODE_ENV === 'test' ? testStorage : real);
 
-const limits = { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 30, fieldSize: 20 * 1024 };
+// fieldSize must fit a long article sent as multipart (Insights editor): 256 KB.
+const limits = { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 30, fieldSize: 256 * 1024 };
 
 // Uploads need Cloudinary; fail with a clear message instead of a crash if it is not configured.
 const requireCloudinary = (req, res, next) => {

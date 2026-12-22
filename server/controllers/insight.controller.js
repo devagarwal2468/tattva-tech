@@ -1,6 +1,6 @@
 import Insight from '../models/Insight.js';
 import { destroyCloudinaryAsset } from '../utils/fileUpload.js';
-import { str, bool, safeHttpUrl, searchRegex } from '../utils/security.js';
+import { str, text, bool, safeHttpUrl, searchRegex } from '../utils/security.js';
 
 const VISUALS = ['robot', 'laptop', 'code', 'custom_image'];
 
@@ -10,15 +10,15 @@ const VISUALS = ['robot', 'laptop', 'code', 'custom_image'];
 
 const insightFields = (body = {}) => {
   const out = {};
-  if (body.title !== undefined) out.title = str(body.title, 200);
-  if (body.tag !== undefined) out.tag = str(body.tag, 60);
-  if (body.author !== undefined) out.author = str(body.author, 100);
-  if (body.readTime !== undefined) out.readTime = str(body.readTime, 30);
-  if (body.date !== undefined) out.date = str(body.date, 40);
-  if (body.summary !== undefined) out.summary = str(body.summary, 1000);
-  if (body.content !== undefined) out.content = str(body.content, 50000);
-  if (body.previewVisual !== undefined) out.previewVisual = str(body.previewVisual, 30);
-  if (body.clientName !== undefined) out.clientName = str(body.clientName, 120);
+  if (body.title !== undefined) out.title = text(body.title, 200, 'Title');
+  if (body.tag !== undefined) out.tag = text(body.tag, 60, 'Tag');
+  if (body.author !== undefined) out.author = text(body.author, 100, 'Author');
+  if (body.readTime !== undefined) out.readTime = text(body.readTime, 30, 'Read time');
+  if (body.date !== undefined) out.date = text(body.date, 40, 'Date');
+  if (body.summary !== undefined) out.summary = text(body.summary, 1000, 'Summary');
+  if (body.content !== undefined) out.content = text(body.content, 50000, 'Content');
+  if (body.previewVisual !== undefined) out.previewVisual = text(body.previewVisual, 30, 'Preview visual');
+  if (body.clientName !== undefined) out.clientName = text(body.clientName, 120, 'Client name');
   if (body.coverImage !== undefined && typeof body.coverImage === 'string') out.coverImage = safeHttpUrl(body.coverImage);
   const published = bool(body.isPublished);
   if (published !== undefined) out.isPublished = published;

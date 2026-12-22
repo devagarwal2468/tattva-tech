@@ -8,6 +8,15 @@ export const str = (value, maxLength = 10000) => {
   return value.trim().slice(0, maxLength);
 };
 
+// Like str(), but a value longer than maxLength is an error (HTTP 400) instead of being cut off.
+export const text = (value, maxLength, label = 'This field') => {
+  const s = str(value, Infinity);
+  if (s.length > maxLength) {
+    throw Object.assign(new Error(`${label} is too long (maximum ${maxLength} characters).`), { status: 400 });
+  }
+  return s;
+};
+
 // Linear-time email check (the old /^\w+([.-]?\w+)*@.../ pattern could hang the
 // server on crafted input — catastrophic backtracking — and rejected TLDs longer than 3 letters).
 export const isValidEmail = (value) =>
@@ -72,10 +81,11 @@ export const stringList = (input, separator = /[,\n]/, maxItems = 30, maxLength 
       list = trimmed.split(separator);
     }
   }
-  return list
-    .map((item) => str(item, maxLength))
-    .filter(Boolean)
-    .slice(0, maxItems);
+  const items = list.map((item) => str(item, maxLength)).filter(Boolean);
+  if (items.length > maxItems) {
+    throw Object.assign(new Error(`Too many list items (maximum ${maxItems}).`), { status: 400 });
+  }
+  return items;
 };
 
 // Copy only the allowed keys from a request body (stops mass-assignment of _id, createdAt, …).

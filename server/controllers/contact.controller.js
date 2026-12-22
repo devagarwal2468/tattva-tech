@@ -1,6 +1,6 @@
 import Contact from '../models/Contact.js';
 import { sendEnquiryNotificationToCompanyHead } from '../utils/emailService.js';
-import { str, isValidEmail, searchRegex } from '../utils/security.js';
+import { str, text, isValidEmail, searchRegex } from '../utils/security.js';
 
 export const CONTACT_STATUSES = ['New', 'Contacted', 'In Discussion', 'Converted', 'Closed'];
 
@@ -16,10 +16,10 @@ export const submitContact = async (req, res, next) => {
       return res.status(201).json({ success: true, message: 'Thank you! Your message has been received.' });
     }
 
-    const name = str(body.name, 100);
-    const email = str(body.email, 254).toLowerCase();
-    const company = str(body.company, 120);
-    const message = str(body.message, 2000);
+    const name = text(body.name, 100, 'Name');
+    const email = text(body.email, 254, 'email').toLowerCase();
+    const company = text(body.company, 120, 'Company');
+    const message = text(body.message, 2000, 'Message');
 
     if (!name || !email || !message) {
       return res.status(400).json({ success: false, message: 'Please provide all required fields: name, email, and message.' });
@@ -80,7 +80,7 @@ export const updateContactStatus = async (req, res, next) => {
 
     const update = {};
     if (status !== undefined) update.status = status;
-    if (notes !== undefined) update.notes = str(notes, 5000);
+    if (notes !== undefined) update.notes = text(notes, 5000, 'Notes');
 
     const contact = await Contact.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
     if (!contact) return res.status(404).json({ success: false, message: 'Enquiry not found.' });

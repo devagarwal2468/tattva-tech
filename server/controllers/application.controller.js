@@ -6,7 +6,7 @@ import {
   sendApplicationConfirmationToCandidate,
 } from '../utils/emailService.js';
 import { cloudinary, extractPublicId, isCloudinaryUrl, destroyCloudinaryAsset } from '../utils/fileUpload.js';
-import { str, isValidEmail, isValidPhone, safeHttpUrl, searchRegex } from '../utils/security.js';
+import { str, text, isValidEmail, isValidPhone, safeHttpUrl, searchRegex } from '../utils/security.js';
 
 export const APPLICATION_STATUSES = ['New', 'Reviewing', 'Shortlisted', 'Interview Scheduled', 'Rejected', 'Hired'];
 
@@ -22,12 +22,12 @@ export const submitApplication = async (req, res, next) => {
 
   try {
     const body = req.body || {};
-    const applicantName = str(body.applicantName, 100);
-    const email = str(body.email, 254).toLowerCase();
-    const phone = str(body.phone, 20);
-    const coverLetter = str(body.coverLetter, 3000);
+    const applicantName = text(body.applicantName, 100, 'Name');
+    const email = text(body.email, 254, 'email').toLowerCase();
+    const phone = text(body.phone, 20, 'phone');
+    const coverLetter = text(body.coverLetter, 3000, 'Cover letter');
     const portfolioUrl = safeHttpUrl(body.portfolioUrl);
-    const jobIdRaw = str(body.jobId, 40);
+    const jobIdRaw = text(body.jobId, 40, 'jobId');
 
     if (!applicantName || !email || !phone) {
       return reject(400, 'Please provide your full name, email and phone number.');
@@ -40,7 +40,9 @@ export const submitApplication = async (req, res, next) => {
     // The job title comes from the database, not from the form, and the job must be open.
     if (!mongoose.isValidObjectId(jobIdRaw)) return reject(400, 'Please choose a job opening to apply for.');
     const job = await Job.findById(jobIdRaw);
-    if (!job || job.status !== 'Published') {
+    // A deadline is a date: applications are accepted until the end of that day (IST).
+    const deadlinePassed = job?.deadline && Date.now() > new Date(job.deadline).getTime() + 24 * 60 * 60 * 1000 - 5.5 * 60 * 60 * 1000;
+    if (!job || job.status !== 'Published' || deadlinePassed) {
       return reject(400, 'This position is no longer accepting applications.');
     }
 
@@ -113,7 +115,7 @@ export const updateApplicationStatus = async (req, res, next) => {
 
     const update = {};
     if (status !== undefined) update.status = status;
-    if (adminNotes !== undefined) update.adminNotes = str(adminNotes, 5000);
+    if (adminNotes !== undefined) update.adminNotes = text(adminNotes, 5000, 'Notes');
 
     const application = await Application.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
     if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });

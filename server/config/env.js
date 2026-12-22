@@ -28,9 +28,29 @@ export const getAllowedOrigins = () => {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   if (fromEnv.length) return fromEnv;
-  const defaults = ['https://tattvatechsolutions.in', 'https://www.tattvatechsolutions.in', 'https://tattva-tech.pages.dev'];
+  const defaults = [
+    'https://tattvatechsolutions.in',
+    'https://www.tattvatechsolutions.in',
+    'https://tattva-tech.pages.dev',
+    'https://*.tattva-tech.pages.dev', // Cloudflare preview deployments of the same project
+  ];
   if (!isProduction()) defaults.push('http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173');
   return defaults;
+};
+
+// Exact match, or "https://*.example.com" matching exactly one subdomain level of example.com.
+export const isAllowedOrigin = (origin, allowed = getAllowedOrigins()) => {
+  const o = String(origin || '').replace(/\/+$/, '');
+  return allowed.some((rule) => {
+    if (!rule.includes('*')) return rule === o;
+    const m = rule.match(/^(https?):\/\/\*\.(.+)$/);
+    if (!m) return false;
+    const [, proto, base] = m;
+    const prefix = `${proto}://`;
+    if (!o.startsWith(prefix) || !o.endsWith(`.${base}`)) return false;
+    const sub = o.slice(prefix.length, o.length - base.length - 1);
+    return /^[a-z0-9-]+$/i.test(sub);
+  });
 };
 
 // Checked once at start-up so a misconfigured deploy shows a clear error in the logs.

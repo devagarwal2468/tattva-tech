@@ -1,5 +1,5 @@
 import Job from '../models/Job.js';
-import { str, stringList, searchRegex } from '../utils/security.js';
+import { str, text, stringList, searchRegex } from '../utils/security.js';
 
 const JOB_STATUSES = ['Published', 'Closed', 'Draft'];
 const EMPLOYMENT_TYPES = ['Full-Time', 'Part-Time', 'Contract', 'Internship'];
@@ -17,17 +17,17 @@ const parseDeadline = (value) => {
 // Builds a clean update object from the request: only known fields, right types.
 const jobFields = (body = {}) => {
   const out = {};
-  if (body.title !== undefined) out.title = str(body.title, 150);
-  if (body.department !== undefined) out.department = str(body.department, 80) || 'Engineering';
-  if (body.employmentType !== undefined) out.employmentType = str(body.employmentType, 40);
-  if (body.location !== undefined) out.location = str(body.location, 120);
-  if (body.salary !== undefined) out.salary = str(body.salary, 120);
-  if (body.description !== undefined) out.description = str(body.description, 10000);
+  if (body.title !== undefined) out.title = text(body.title, 150, 'Title');
+  if (body.department !== undefined) out.department = text(body.department, 80, 'Department') || 'Engineering';
+  if (body.employmentType !== undefined) out.employmentType = text(body.employmentType, 40, 'Employment type');
+  if (body.location !== undefined) out.location = text(body.location, 120, 'Location');
+  if (body.salary !== undefined) out.salary = text(body.salary, 120, 'Salary');
+  if (body.description !== undefined) out.description = text(body.description, 10000, 'Description');
   if (body.requirements !== undefined) out.requirements = stringList(body.requirements, /\n/);
   if (body.responsibilities !== undefined) out.responsibilities = stringList(body.responsibilities, /\n/);
   const deadline = parseDeadline(body.deadline);
   if (deadline !== undefined) out.deadline = deadline;
-  if (body.status !== undefined) out.status = str(body.status, 20);
+  if (body.status !== undefined) out.status = text(body.status, 20, 'Status');
   return out;
 };
 

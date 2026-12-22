@@ -1,6 +1,6 @@
 import Project from '../models/Project.js';
 import { destroyCloudinaryAsset } from '../utils/fileUpload.js';
-import { str, bool, stringList, safeHttpUrl, searchRegex } from '../utils/security.js';
+import { str, text, bool, stringList, safeHttpUrl, searchRegex } from '../utils/security.js';
 
 const CATEGORIES = ['Web Apps', 'Mobile Apps', 'SaaS Products', 'AI Solutions'];
 const PREVIEW_TYPES = ['crm_dark', 'mobile_shop', 'analytics_dark', 'custom_image'];
@@ -10,15 +10,15 @@ const PREVIEW_TYPES = ['crm_dark', 'mobile_shop', 'analytics_dark', 'custom_imag
 
 const projectFields = (body = {}) => {
   const out = {};
-  if (body.title !== undefined) out.title = str(body.title, 150);
-  if (body.clientName !== undefined) out.clientName = str(body.clientName, 120);
-  if (body.category !== undefined) out.category = str(body.category, 40);
-  if (body.description !== undefined) out.description = str(body.description, 5000);
+  if (body.title !== undefined) out.title = text(body.title, 150, 'Title');
+  if (body.clientName !== undefined) out.clientName = text(body.clientName, 120, 'Client name');
+  if (body.category !== undefined) out.category = text(body.category, 40, 'Category');
+  if (body.description !== undefined) out.description = text(body.description, 5000, 'Description');
   if (body.technologies !== undefined) out.technologies = stringList(body.technologies, /,/);
   if (body.projectUrl !== undefined) out.projectUrl = safeHttpUrl(body.projectUrl);
   if (body.coverImage !== undefined && typeof body.coverImage === 'string') out.coverImage = safeHttpUrl(body.coverImage);
-  if (body.previewType !== undefined) out.previewType = str(body.previewType, 30);
-  if (body.impactMetric !== undefined) out.impactMetric = str(body.impactMetric, 80);
+  if (body.previewType !== undefined) out.previewType = text(body.previewType, 30, 'Preview type');
+  if (body.impactMetric !== undefined) out.impactMetric = text(body.impactMetric, 80, 'Impact metric');
   const published = bool(body.isPublished);
   if (published !== undefined) out.isPublished = published;
   return out;

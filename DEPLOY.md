@@ -30,7 +30,7 @@ CMS content do not. Until step 4 below is done, the live site's forms cannot sub
    | `NODE_ENV` | `production` |
    | `MONGODB_URI` | Atlas string from step 1 |
    | `JWT_SECRET` | 64+ random chars: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
-   | `CORS_ORIGINS` | `https://tattvatechsolutions.in,https://www.tattvatechsolutions.in,https://tattva-tech.pages.dev` |
+   | `CORS_ORIGINS` | `https://tattvatechsolutions.in,https://www.tattvatechsolutions.in,https://tattva-tech.pages.dev,https://*.tattva-tech.pages.dev` |
    | `CLOUDINARY_CLOUD_NAME` / `_API_KEY` / `_API_SECRET` | Cloudinary dashboard |
    | `MAX_UPLOAD_MB` | `4` (Vercel rejects requests over 4.5 MB) |
    | `SMTP_USER`, `SMTP_PASS`, `COMPANY_HEAD_EMAIL`, `HR_EMAIL` | optional, for email alerts (Gmail: App Password) |
@@ -95,5 +95,5 @@ npm ci && npm run dev                # http://localhost:5000
 cd ../client && npm ci && npm run dev  # http://localhost:5173 (proxies /api to :5000)
 ```
 
-Tests: `cd server && npm test` (42 API tests, in-memory MongoDB) ·
+Tests: `cd server && npm test` (48 API tests, in-memory MongoDB) ·
 `cd qa && npm install && npm run e2e` (full browser test with Chrome; no Cloudinary needed).

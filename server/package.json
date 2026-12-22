@@ -32,5 +32,10 @@
   "devDependencies": {
     "mongodb-memory-server": "^12.1.0",
     "supertest": "^7.3.2"
+  },
+  "config": {
+    "mongodbMemoryServer": {
+      "disablePostinstall": "1"
+    }
   }
 }

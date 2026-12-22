@@ -1,6 +1,6 @@
 import Product from '../models/Product.js';
 import { destroyCloudinaryAsset } from '../utils/fileUpload.js';
-import { str, bool, stringList, safeHttpUrl, searchRegex } from '../utils/security.js';
+import { str, text, bool, stringList, safeHttpUrl, searchRegex } from '../utils/security.js';
 
 const PREVIEW_TYPES = ['mail', 'crm', 'agent', 'analytics', 'custom_image'];
 
@@ -27,13 +27,13 @@ const parseMetrics = (value) => {
 
 const productFields = (body = {}) => {
   const out = {};
-  if (body.name !== undefined) out.name = str(body.name, 100);
-  if (body.tagline !== undefined) out.tagline = str(body.tagline, 200);
-  if (body.category !== undefined) out.category = str(body.category, 60);
-  if (body.description !== undefined) out.description = str(body.description, 5000);
-  if (body.badge !== undefined) out.badge = str(body.badge, 40);
-  if (body.icon !== undefined) out.icon = str(body.icon, 40);
-  if (body.previewType !== undefined) out.previewType = str(body.previewType, 30);
+  if (body.name !== undefined) out.name = text(body.name, 100, 'Name');
+  if (body.tagline !== undefined) out.tagline = text(body.tagline, 200, 'Tagline');
+  if (body.category !== undefined) out.category = text(body.category, 60, 'Category');
+  if (body.description !== undefined) out.description = text(body.description, 5000, 'Description');
+  if (body.badge !== undefined) out.badge = text(body.badge, 40, 'Badge');
+  if (body.icon !== undefined) out.icon = text(body.icon, 40, 'Icon');
+  if (body.previewType !== undefined) out.previewType = text(body.previewType, 30, 'Preview type');
   if (body.productUrl !== undefined) out.productUrl = safeHttpUrl(body.productUrl);
   if (body.coverImage !== undefined && typeof body.coverImage === 'string') out.coverImage = safeHttpUrl(body.coverImage);
   if (body.features !== undefined) out.features = stringList(body.features, /,/);

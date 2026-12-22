@@ -321,6 +321,7 @@ export default function Contact() {
                 <div>
                   <textarea
                     name="message"
+                    maxLength={2000}
                     rows="4"
                     required
                     placeholder="Tell us about your project..."
