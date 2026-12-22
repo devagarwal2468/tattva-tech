@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import WhatsAppChatWidget from './components/WhatsAppChatWidget';
@@ -34,20 +34,32 @@ export default function App() {
   const [adminUser, setAdminUser] = useState(null);
   const [adminToken, setAdminToken] = useState(null);
 
+  const alignToRef = useRef(() => {});
+
   const navigateToSection = (pageId) => {
     const wasOnCareersPage = activePage === 'careers';
+    const goingToCareers = pageId === 'careers';
     setActivePage(pageId);
-    if (pageId === 'careers') {
+    // Careers is its own view: moving in or out of it adds a history entry so the browser
+    // Back button works. Moving between sections of the main page only updates the hash.
+    if (goingToCareers !== wasOnCareersPage) {
+      window.history.pushState(null, '', `#${pageId}`);
+    } else {
+      window.history.replaceState(null, '', `#${pageId}`);
+    }
+
+    if (goingToCareers) {
       window.scrollTo({ top: 0 });
-      window.history.replaceState(null, '', '#careers');
       return;
     }
 
-    window.history.replaceState(null, '', `#${pageId}`);
     if (wasOnCareersPage) {
+      // The main page is rendered again and its data sections load again (heights change),
+      // so jump to the section and keep it aligned while that settles.
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
-          document.getElementById(pageId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          document.getElementById(pageId)?.scrollIntoView({ block: 'start' });
+          if (pageId !== 'home') alignToRef.current(pageId);
         });
       });
       return;
@@ -65,6 +77,8 @@ export default function App() {
       if (ticking) return;
       ticking = true;
       window.requestAnimationFrame(() => {
+        ticking = false;
+        if (window.location.hash === '#careers') return;
         const currentSection = sectionIds
           .filter((id) => {
             const section = document.getElementById(id);
@@ -72,9 +86,31 @@ export default function App() {
           })
           .pop();
         if (currentSection) setActivePage(currentSection);
-        ticking = false;
       });
     };
+
+    // A link such as /#contact: sections above it (products, work, insights) load their data
+    // after the first paint and change height, so keep the target aligned for a short time,
+    // and stop as soon as the visitor scrolls or types.
+    let alignTimer = null;
+    const stopAligning = () => {
+      window.clearInterval(alignTimer);
+      alignTimer = null;
+      ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach((type) => window.removeEventListener(type, stopAligning));
+    };
+    const alignTo = (id) => {
+      stopAligning();
+      let checks = 0;
+      ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach((type) => window.addEventListener(type, stopAligning, { passive: true }));
+      alignTimer = window.setInterval(() => {
+        checks += 1;
+        const section = document.getElementById(id);
+        if (section && Math.abs(section.getBoundingClientRect().top - 80) > 4) section.scrollIntoView({ block: 'start' });
+        if (checks >= 16) stopAligning();
+      }, 150);
+    };
+
+    alignToRef.current = alignTo;
 
     const initialHash = window.location.hash.slice(1);
     if (initialHash === 'careers') {
@@ -84,15 +120,43 @@ export default function App() {
       window.requestAnimationFrame(() => {
         document.getElementById(initialHash)?.scrollIntoView({ block: 'start' });
         updateScrollState();
+        if (initialHash !== 'home') alignTo(initialHash);
       });
     }
+
+    // Browser Back/Forward, or a hash typed/pasted into the address bar.
+    const syncWithLocation = () => {
+      const hash = window.location.hash.slice(1);
+      if (hash === 'careers') {
+        stopAligning();
+        setActivePage('careers');
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      const target = sectionIds.includes(hash) ? hash : null;
+      setActivePage((current) => (current === 'careers' ? target || 'home' : current));
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          if (target) {
+            document.getElementById(target)?.scrollIntoView({ block: 'start' });
+            if (target !== 'home') alignTo(target);
+          }
+          updateScrollState();
+        });
+      });
+    };
 
     updateScrollState();
     window.addEventListener('scroll', updateScrollState, { passive: true });
     window.addEventListener('resize', updateScrollState);
+    window.addEventListener('popstate', syncWithLocation);
+    window.addEventListener('hashchange', syncWithLocation);
     return () => {
+      stopAligning();
       window.removeEventListener('scroll', updateScrollState);
       window.removeEventListener('resize', updateScrollState);
+      window.removeEventListener('popstate', syncWithLocation);
+      window.removeEventListener('hashchange', syncWithLocation);
     };
   }, []);
 
@@ -307,13 +371,26 @@ export default function App() {
         >
           {renderAdminTab()}
         </AdminLayout>
-        <WhatsAppChatWidget />
+        {/* No WhatsApp button in the admin panel: on phones it covered dialog buttons. */}
       </>
     );
   }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fbff] text-slate-800 antialiased relative">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(event) => {
+          event.preventDefault();
+          const main = document.getElementById('main-content');
+          main?.focus({ preventScroll: true });
+          main?.scrollIntoView({ block: 'start' });
+        }}
+      >
+        Skip to content
+      </a>
+
       {/* Navbar with Admin Portal Trigger */}
       <Navbar
         activePage={activePage}
@@ -325,7 +402,7 @@ export default function App() {
       />
 
       {/* Main Public View */}
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
         {activePage === 'careers' ? (
           <Careers setActivePage={navigateToSection} />
         ) : (
@@ -361,7 +438,8 @@ export default function App() {
       {/* Footer */}
       <Footer setActivePage={navigateToSection} />
 
-      <WhatsAppChatWidget />
+      {/* Hidden while the admin login dialog is open so it never covers the form on phones. */}
+      {!isAuthModalOpen && <WhatsAppChatWidget />}
 
       {/* Admin Authentication Modal (Login / Signup) */}
       <AdminAuthModal

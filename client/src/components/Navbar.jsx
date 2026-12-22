@@ -19,7 +19,7 @@ export default function Navbar({
       const scrollableHeight = document.documentElement.scrollHeight - window.innerHeight;
       setScrollProgress(scrollableHeight > 0 ? (window.scrollY / scrollableHeight) * 100 : 0);
     };
-    window.addEventListener('scroll', handleScroll);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', handleScroll);
     handleScroll();
     return () => {
@@ -39,6 +39,16 @@ export default function Navbar({
     // { id: 'faq', label: 'FAQ' },
     // { id: 'contact', label: 'Contact' },
   ];
+
+  // Esc closes the mobile menu
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   const handleNavClick = (pageId) => {
     setActivePage(pageId);
@@ -67,37 +77,43 @@ export default function Navbar({
         />
       </div>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           
           {/* Logo */}
-          <div
+          <button
+            type="button"
             onClick={() => handleNavClick('home')}
-            className="flex items-center gap-3 cursor-pointer group select-none"
+            aria-label="Tattva Tech, Ideas into Impact: go to home"
+            className="flex items-center gap-2 sm:gap-3 cursor-pointer group select-none text-left min-w-0"
           >
-            <div className="relative w-9 h-9 flex items-center justify-center">
+            <div className="relative w-9 h-9 flex-shrink-0 flex items-center justify-center">
               <img
                 src="/t-logo.png"
-                alt="Tattvaa Tech Logo"
+                alt=""
+                width="36"
+                height="36"
                 className="w-9 h-9 object-contain drop-shadow-sm group-hover:scale-105 transition-transform duration-300"
               />
             </div>
             <div className="flex flex-col">
-              <span className="text-xl font-extrabold tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors">
+              <span className="text-[15px] leading-5 sm:text-xl sm:leading-7 font-extrabold tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors min-[390px]:whitespace-nowrap">
                 TATTVA TECH
               </span>
-              <span className="text-[9px] font-bold tracking-[0.2em] text-blue-600 uppercase">
+              <span className="text-[8px] tracking-[0.1em] sm:text-[9px] sm:tracking-[0.2em] font-bold text-blue-600 uppercase min-[390px]:whitespace-nowrap">
                 IDEAS INTO IMPACT
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center space-x-1 lg:space-x-2 bg-slate-50/80 px-3 py-1.5 rounded-full border border-slate-200/60 shadow-inner">
+          <nav aria-label="Main" className="hidden xl:flex items-center space-x-1 lg:space-x-2 bg-slate-50/80 px-3 py-1.5 rounded-full border border-slate-200/60 shadow-inner">
             {navItems.map((item) => {
               const isActive = activePage === item.id;
               return (
                 <button
                   key={item.id}
+                  type="button"
+                  aria-current={isActive ? 'true' : undefined}
                   onClick={() => handleNavClick(item.id)}
                   className={`relative px-3.5 py-1.5 text-sm font-medium rounded-full transition-all duration-200 ${
                     isActive
@@ -132,6 +148,7 @@ export default function Navbar({
                   onClick={onLogout}
                   className="p-2 rounded-full text-slate-400 hover:text-rose-600 hover:bg-slate-100 transition-colors"
                   title="Logout Admin"
+                  aria-label="Logout admin"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -162,7 +179,7 @@ export default function Navbar({
           </div>
 
           {/* Mobile Menu Toggle */}
-          <div className="flex xl:hidden items-center gap-2">
+          <div className="flex xl:hidden items-center gap-1.5 flex-shrink-0">
             {adminUser ? (
               <button
                 onClick={onOpenAdminDashboard}
@@ -173,7 +190,7 @@ export default function Navbar({
             ) : (
               <button
                 onClick={onOpenAdminAuth}
-                className="px-2.5 py-1 rounded-full text-xs font-semibold text-blue-600 border border-blue-200"
+                className="px-2 py-1 rounded-full text-xs font-semibold text-blue-600 border border-blue-200"
               >
                 Login
               </button>
@@ -181,15 +198,18 @@ export default function Navbar({
 
             <button
               onClick={() => handleNavClick('contact')}
-              className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white shadow-sm"
+              className="px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-600 text-white shadow-sm whitespace-nowrap"
             >
               Let's Talk
             </button>
             
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none"
-              aria-label="Toggle menu"
+              className="p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-menu"
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -200,12 +220,18 @@ export default function Navbar({
 
       {/* Mobile Menu Dropdown */}
       {mobileMenuOpen && (
-        <div className="xl:hidden bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xl px-4 pt-3 pb-6 space-y-2 animate-fadeIn">
+        <nav
+          id="mobile-menu"
+          aria-label="Main"
+          className="xl:hidden bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xl px-4 pt-3 pb-6 space-y-2 animate-fadeIn max-h-[calc(100vh-4.5rem)] overflow-y-auto overscroll-contain"
+        >
           {navItems.map((item) => {
             const isActive = activePage === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
+                aria-current={isActive ? 'true' : undefined}
                 onClick={() => handleNavClick(item.id)}
                 className={`w-full text-left px-4 py-2.5 rounded-xl text-base font-medium flex items-center justify-between ${
                   isActive
@@ -246,7 +272,7 @@ export default function Navbar({
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        </nav>
       )}
     </header>
   );

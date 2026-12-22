@@ -15,6 +15,40 @@
   scroll-margin-top: 5rem;
 }
 
+/* Keyboard users always see where they are (mouse/touch users are not affected).
+   :where() keeps the specificity at zero so components with their own focus style win. */
+:where(a, button, summary, [role='button'], [role='link'], [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+footer :where(a, button):focus-visible,
+.bg-slate-900 :where(a, button):focus-visible {
+  outline-color: #93c5fd;
+}
+
+/* "Skip to content": the first Tab stop, only visible while focused. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  padding: 0.6rem 1rem;
+  border-radius: 9999px;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0) !important;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
 .public-section:not(#home) > div:first-child {
   padding-top: 3rem;
 }

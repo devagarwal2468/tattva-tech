@@ -13,13 +13,15 @@ import {
   Inbox,
   Filter,
   ShieldAlert,
+  ExternalLink,
 } from 'lucide-react';
 import ProductCard from '../components/ProductCard';
+import Modal from '../components/Modal';
 import { fetchPublicProducts } from '../services/api';
 
 export default function Products({ setActivePage }) {
   const [activeCategory, setActiveCategory] = useState('All Products');
-  const [demoTab, setDemoTab] = useState('analytics');
+  const [selectedProduct, setSelectedProduct] = useState(null);
   const [productsList, setProductsList] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -64,24 +66,45 @@ export default function Products({ setActivePage }) {
   ];
 
   useEffect(() => {
+    let cancelled = false;
     const loadData = async () => {
       try {
         setLoading(true);
         const data = await fetchPublicProducts();
-        if (data && data.length > 0) {
-          setProductsList(data);
-        } else {
-          setProductsList(defaultFallback);
-        }
+        if (cancelled) return;
+        setProductsList(Array.isArray(data) && data.length > 0 ? data : defaultFallback);
       } catch (err) {
+        if (cancelled) return;
         console.warn('Could not fetch products from backend, using default catalog:', err);
         setProductsList(defaultFallback);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // The MailPilot card leads to the MailPilot showcase below; every other product opens
+  // its own details (it used to scroll to MailPilot whatever product was clicked).
+  const openProduct = (product) => {
+    if (String(product.name || '').trim().toLowerCase() === 'mailpilot') {
+      document.getElementById('featured-mailpilot')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    setSelectedProduct(product);
+  };
+
+  // Only http(s) links are ever put into an <a href>.
+  const safeUrl = (url) => (typeof url === 'string' && /^https?:\/\//i.test(url) ? url : '');
+  const productMetrics = (product) =>
+    [
+      [product?.metrics?.activeUsers, 'Active Users'],
+      [product?.metrics?.deliveryRate, 'Delivery Rate'],
+      [product?.metrics?.engagement, 'Engagement'],
+    ].filter(([value]) => value);
 
   // Compute dynamic categories
   const categories = [
@@ -89,10 +112,13 @@ export default function Products({ setActivePage }) {
     ...Array.from(new Set(productsList.map((p) => p.category))).filter(Boolean),
   ];
 
+  // If the chosen category no longer exists in the data, show everything.
+  const currentCategory = categories.includes(activeCategory) ? activeCategory : 'All Products';
+
   const filteredProducts =
-    activeCategory === 'All Products'
+    currentCategory === 'All Products'
       ? productsList
-      : productsList.filter((p) => p.category === activeCategory);
+      : productsList.filter((p) => p.category === currentCategory);
 
   return (
     <div className="pt-28 pb-20">
@@ -117,9 +143,10 @@ export default function Products({ setActivePage }) {
               ✦ Built for Real Businesses ✦
             </span>
             <button
+              type="button"
               onClick={() => {
-                const el = document.getElementById('featured-mailpilot');
-                el?.scrollIntoView({ behavior: 'smooth' });
+                setActiveCategory('All Products');
+                document.getElementById('products-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
               className="flex items-center gap-2 px-6 py-3 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-md shadow-blue-500/25 transition-all duration-200"
             >
@@ -130,12 +157,14 @@ export default function Products({ setActivePage }) {
         </div>
 
         {/* ================= CATEGORY FILTER TABS ================= */}
-        <div className="mt-8 flex flex-wrap items-center gap-2.5">
+        <div className="product-filter mt-8 flex flex-wrap items-center gap-2.5" role="group" aria-label="Filter products by category">
           {categories.map((cat) => {
-            const isActive = activeCategory === cat;
+            const isActive = currentCategory === cat;
             return (
               <button
                 key={cat}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => setActiveCategory(cat)}
                 className={`px-4 py-2 rounded-full text-xs font-semibold transition-all duration-200 ${
                   isActive
@@ -150,7 +179,7 @@ export default function Products({ setActivePage }) {
         </div>
 
         {/* ================= 4 PRODUCTS GRID (Screen 3) ================= */}
-        <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div id="products-grid" className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 scroll-mt-28" aria-busy={loading}>
           {filteredProducts.map((prod) => (
             <ProductCard
               key={prod._id || prod.id}
@@ -161,10 +190,7 @@ export default function Products({ setActivePage }) {
               badge={prod.badge}
               previewType={prod.previewType}
               coverImage={prod.coverImage}
-              onSelect={() => {
-                const el = document.getElementById('featured-mailpilot');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
+              onSelect={() => openProduct(prod)}
             />
           ))}
         </div>
@@ -248,7 +274,12 @@ export default function Products({ setActivePage }) {
               <div className="lg:col-span-7 flex justify-center">
                 
                 {/* Laptop Chassis */}
-                <div className="w-full max-w-2xl bg-slate-900 p-2 sm:p-3 rounded-2xl shadow-2xl border-4 border-slate-800">
+                {/* Static illustration of the product screen: nothing inside it is a real control. */}
+                <div
+                  className="w-full max-w-2xl bg-slate-900 p-2 sm:p-3 rounded-2xl shadow-2xl border-4 border-slate-800 select-none"
+                  role="img"
+                  aria-label="Illustration of the MailPilot dashboard showing campaign statistics"
+                >
                   
                   {/* Laptop Web Cam Dot */}
                   <div className="flex justify-center mb-1.5">
@@ -284,46 +315,16 @@ export default function Products({ setActivePage }) {
                             <span>MailPilot</span>
                           </div>
                           <div className="pt-2 space-y-1">
-                            <button
-                              onClick={() => setDemoTab('dashboard')}
-                              className={`w-full text-left px-2 py-1.5 rounded-md font-medium text-[11px] ${
-                                demoTab === 'dashboard' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              Dashboard
-                            </button>
-                            <button
-                              onClick={() => setDemoTab('campaigns')}
-                              className={`w-full text-left px-2 py-1.5 rounded-md font-medium text-[11px] ${
-                                demoTab === 'campaigns' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              Campaigns
-                            </button>
-                            <button
-                              onClick={() => setDemoTab('contacts')}
-                              className={`w-full text-left px-2 py-1.5 rounded-md font-medium text-[11px] ${
-                                demoTab === 'contacts' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              Contacts
-                            </button>
-                            <button
-                              onClick={() => setDemoTab('analytics')}
-                              className={`w-full text-left px-2 py-1.5 rounded-md font-medium text-[11px] ${
-                                demoTab === 'analytics' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              Analytics
-                            </button>
-                            <button
-                              onClick={() => setDemoTab('templates')}
-                              className={`w-full text-left px-2 py-1.5 rounded-md font-medium text-[11px] ${
-                                demoTab === 'templates' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              Templates
-                            </button>
+                            {['Dashboard', 'Campaigns', 'Contacts', 'Analytics', 'Templates'].map((item) => (
+                              <div
+                                key={item}
+                                className={`w-full text-left px-2 py-1.5 rounded-md font-medium text-[11px] ${
+                                  item === 'Analytics' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                                }`}
+                              >
+                                {item}
+                              </div>
+                            ))}
                           </div>
                         </div>
 
@@ -341,12 +342,9 @@ export default function Products({ setActivePage }) {
                             <h4 className="text-sm font-bold text-slate-900">Campaign Overview</h4>
                             <p className="text-[10px] text-slate-500">Real-time telemetry and sequence health</p>
                           </div>
-                          <button
-                            onClick={() => alert('New Campaign Wizard opened! Connected to MailPilot API.')}
-                            className="px-2.5 py-1 rounded bg-blue-600 text-white text-[10px] font-bold shadow hover:bg-blue-700 transition-colors"
-                          >
+                          <span className="px-2.5 py-1 rounded bg-blue-600 text-white text-[10px] font-bold shadow">
                             + Create Campaign
-                          </button>
+                          </span>
                         </div>
 
                         {/* Top 3 KPI Cards (Matching Screen 4) */}
@@ -377,7 +375,7 @@ export default function Products({ setActivePage }) {
 
                           <div className="flex items-end justify-between h-20 gap-1.5 px-2 pt-2">
                             {[30, 45, 60, 40, 75, 55, 90, 65, 80, 95, 70, 85, 98, 100].map((h, idx) => (
-                              <div key={idx} className="flex-1 flex flex-col items-center gap-1 group relative">
+                              <div key={idx} className="flex-1 h-full flex flex-col justify-end items-center gap-1 group relative">
                                 <div
                                   style={{ height: `${h}%` }}
                                   className={`w-full rounded-t transition-all duration-300 ${
@@ -413,6 +411,97 @@ export default function Products({ setActivePage }) {
         </div>
 
       </div>
+
+      {/* ================= PRODUCT DETAILS MODAL ================= */}
+      {selectedProduct && (
+        <Modal onClose={() => setSelectedProduct(null)} label={`${selectedProduct.name} product details`}>
+          <div className="flex flex-wrap items-center gap-2 mb-3 pr-10">
+            {selectedProduct.category && (
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                {selectedProduct.category}
+              </span>
+            )}
+            {selectedProduct.badge && (
+              <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                {selectedProduct.badge}
+              </span>
+            )}
+          </div>
+
+          <h3 className="text-2xl font-extrabold text-slate-900 mb-1">{selectedProduct.name}</h3>
+          <p className="text-sm text-slate-600 leading-relaxed mb-6">{selectedProduct.tagline}</p>
+
+          {selectedProduct.description && (
+            <>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2">Overview</h4>
+              <p className="text-sm text-slate-600 leading-relaxed mb-6 whitespace-pre-line break-words">
+                {selectedProduct.description}
+              </p>
+            </>
+          )}
+
+          {(selectedProduct.features || []).length > 0 && (
+            <div className="mb-6">
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3">Key Features</h4>
+              <div className="space-y-2">
+                {selectedProduct.features.map((feature, index) => (
+                  <div key={index} className="flex items-start gap-2.5 text-xs text-slate-700">
+                    <Check className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{feature}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {productMetrics(selectedProduct).length > 0 && (
+            <div className="mb-6 grid grid-cols-3 gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-100">
+              {productMetrics(selectedProduct).map(([value, label]) => (
+                <div key={label}>
+                  <div className="text-lg font-extrabold text-blue-600 break-words">{value}</div>
+                  <div className="text-xs text-slate-500 font-medium">{label}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            {safeUrl(selectedProduct.productUrl) ? (
+              <a
+                href={safeUrl(selectedProduct.productUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Visit Product Website</span>
+              </a>
+            ) : (
+              <span></span>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedProduct(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedProduct(null);
+                  setActivePage('contact');
+                }}
+                className="px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5"
+              >
+                <span>Book a Demo</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

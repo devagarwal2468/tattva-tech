@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   Sparkles,
@@ -32,16 +32,19 @@ export default function ProductCard({
   coverImage,
   onSelect,
 }) {
+  const [coverBroken, setCoverBroken] = useState(false);
   const IconComponent = typeof icon === 'string' ? iconMap[icon] || Send : icon || Send;
 
   // Render high-fidelity mini mockups matching the screenshot or custom image
   const renderMiniMockup = () => {
-    if (coverImage) {
+    if (coverImage && !coverBroken) {
       return (
         <div className="w-full h-44 rounded-xl overflow-hidden bg-slate-900 border border-slate-800">
           <img
             src={coverImage}
-            alt={name}
+            alt={`${name} preview`}
+            loading="lazy"
+            onError={() => setCoverBroken(true)}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           />
         </div>
@@ -147,7 +150,7 @@ export default function ProductCard({
             </div>
             <div className="flex items-end justify-between h-16 px-2 my-auto gap-1.5">
               {[35, 55, 45, 75, 60, 95, 80, 100].map((height, i) => (
-                <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                <div key={i} className="flex-1 h-full flex flex-col justify-end items-center gap-1">
                   <div
                     style={{ height: `${height}%` }}
                     className={`w-full rounded-t transition-all ${
@@ -168,7 +171,16 @@ export default function ProductCard({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect?.();
+        }
+      }}
       className="product-card group relative bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm hover:shadow-xl hover:border-blue-300 transition-all duration-300 cursor-pointer flex flex-col justify-between hover:-translate-y-1.5"
     >
       <div>

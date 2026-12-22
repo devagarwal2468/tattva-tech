@@ -22,6 +22,11 @@ import {
   updateJobStatus,
   deleteJob,
 } from '../../services/api';
+import { useAdminToast, AdminToast, AdminLoadError } from '../../components/admin/AdminFeedback';
+
+// Same rule as the server: a vacancy accepts applications until the end of the deadline day (IST).
+const isPastDeadline = (deadline) =>
+  Boolean(deadline) && Date.now() > new Date(deadline).getTime() + (24 - 5.5) * 60 * 60 * 1000;
 
 export default function AdminJobs({ token }) {
   const [jobs, setJobs] = useState([]);
@@ -34,7 +39,8 @@ export default function AdminJobs({ token }) {
   const [editingJob, setEditingJob] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [notification, setNotification] = useState(null);
+  const { toast, notify, notifyError, dismissToast } = useAdminToast();
+  const [loadError, setLoadError] = useState(null);
 
   // Form
   const [formData, setFormData] = useState({
@@ -60,8 +66,9 @@ export default function AdminJobs({ token }) {
         token
       );
       setJobs(data);
+      setLoadError(null);
     } catch (err) {
-      console.error('Failed to load jobs:', err);
+      setLoadError(err.message || 'Could not load this list. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -78,10 +85,11 @@ export default function AdminJobs({ token }) {
       department: 'Engineering',
       employmentType: 'Full-Time',
       location: 'Remote',
-      salary: '₹18L - ₹28L / yr',
+      // Empty on purpose: a pre-filled salary or requirement list could be published by mistake.
+      salary: '',
       description: '',
-      requirements: '3+ years experience with modern JavaScript\nStrong architecture skills\nCollaborative mindset',
-      responsibilities: 'Build scalable full-stack features\nParticipate in architecture reviews\nMaintain code quality',
+      requirements: '',
+      responsibilities: '',
       deadline: '',
       status: 'Published',
     });
@@ -118,17 +126,16 @@ export default function AdminJobs({ token }) {
 
       if (editingJob) {
         await updateJob(editingJob._id, payload, token);
-        setNotification('Job vacancy updated successfully.');
+        notify('Job vacancy updated successfully.');
       } else {
         await createJob(payload, token);
-        setNotification('New job vacancy posted to MongoDB.');
+        notify('New job vacancy posted to MongoDB.');
       }
 
       setIsModalOpen(false);
       loadJobs();
-      setTimeout(() => setNotification(null), 3000);
     } catch (err) {
-      alert(err.message || 'Operation failed');
+      notifyError(err.message || 'Operation failed');
     } finally {
       setSubmitting(false);
     }
@@ -140,10 +147,9 @@ export default function AdminJobs({ token }) {
       setJobs((prev) =>
         prev.map((j) => (j._id === id ? { ...j, status: newStatus } : j))
       );
-      setNotification(`Job status updated to ${newStatus}.`);
-      setTimeout(() => setNotification(null), 2500);
+      notify(`Job status updated to ${newStatus}.`);
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
@@ -152,27 +158,37 @@ export default function AdminJobs({ token }) {
       await deleteJob(id, token);
       setJobs((prev) => prev.filter((j) => j._id !== id));
       setDeleteConfirmId(null);
-      setNotification('Vacancy removed.');
-      setTimeout(() => setNotification(null), 2500);
+      notify('Vacancy removed.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       
-      {/* Toast */}
-      {notification && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600" />
-          <span>{notification}</span>
-        </div>
-      )}
+      <AdminToast toast={toast} onDismiss={dismissToast} />
 
       {/* Header Bar */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
         
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            loadJobs();
+          }}
+          className="relative w-full md:w-72"
+        >
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+          <input
+            type="text"
+            placeholder="Search by title, department, location..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </form>
+
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
           {statuses.map((st) => (
             <button
@@ -191,7 +207,7 @@ export default function AdminJobs({ token }) {
 
         <button
           onClick={handleOpenAdd}
-          className="w-full md:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition-all"
+          className="w-full md:w-auto shrink-0 whitespace-nowrap flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition-all"
         >
           <Plus className="w-4 h-4" />
           <span>Post New Vacancy</span>
@@ -205,10 +221,14 @@ export default function AdminJobs({ token }) {
           <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
           <span>Loading vacancies from MongoDB...</span>
         </div>
-      ) : jobs.length === 0 ? (
+      ) : loadError ? (
+          <AdminLoadError message={loadError} onRetry={loadJobs} />
+        ) : jobs.length === 0 ? (
         <div className="bg-white rounded-2xl p-16 text-center border border-slate-200 text-slate-400 space-y-2">
           <Briefcase className="w-10 h-10 mx-auto text-slate-300" />
-          <div className="text-sm font-semibold text-slate-700">No vacancies matching this status</div>
+          <div className="text-sm font-semibold text-slate-700">
+            {statusFilter === 'All' && !searchQuery.trim() ? 'No vacancies posted yet' : 'No vacancies match this search or status'}
+          </div>
           <button
             onClick={handleOpenAdd}
             className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg mt-2 inline-flex items-center gap-1.5"
@@ -260,6 +280,11 @@ export default function AdminJobs({ token }) {
                         <Calendar className="w-3.5 h-3.5" />
                         Deadline: {new Date(job.deadline).toLocaleDateString()}
                       </span>
+                      {job.status === 'Published' && isPastDeadline(job.deadline) && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">
+                          Deadline passed: applications closed
+                        </span>
+                      )}
                     </>
                   )}
                 </div>
@@ -376,7 +401,7 @@ export default function AdminJobs({ token }) {
                   <label className="block font-semibold text-slate-700 mb-1">Salary / Stipend</label>
                   <input
                     type="text"
-                    placeholder="e.g. ₹20L - ₹32L / yr"
+                    placeholder="Leave empty to hide salary"
                     value={formData.salary}
                     onChange={(e) => setFormData({ ...formData, salary: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200"
@@ -420,7 +445,7 @@ export default function AdminJobs({ token }) {
                 <label className="block font-semibold text-slate-700 mb-1">Responsibilities (one per line)</label>
                 <textarea
                   rows="3"
-                  placeholder="Lead technical design&#10;Mentor engineers&#10;Deliver features with 99.99% uptime"
+                  placeholder="Lead technical design&#10;Mentor engineers&#10;Review code"
                   value={formData.responsibilities}
                   onChange={(e) => setFormData({ ...formData, responsibilities: e.target.value })}
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 resize-none"

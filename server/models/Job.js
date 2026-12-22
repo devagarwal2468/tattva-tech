@@ -55,5 +55,10 @@ const jobSchema = new mongoose.Schema(
   }
 );
 
+// A deadline is a calendar date (stored as UTC midnight). Applications are accepted until the
+// end of that day in India (IST = UTC+5:30); after that the vacancy is no longer shown publicly.
+export const isPastDeadline = (job, now = Date.now()) =>
+  Boolean(job?.deadline) && now > new Date(job.deadline).getTime() + (24 - 5.5) * 60 * 60 * 1000;
+
 const Job = mongoose.model('Job', jobSchema);
 export default Job;

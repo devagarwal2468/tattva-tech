@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Lock, Mail, ShieldCheck, ArrowRight, Loader2, Sparkles } from 'lucide-react';
-import { loginAdmin } from '../../services/api';
+import { loginAdmin, takeSessionExpiredNotice } from '../../services/api';
 
 export default function AdminAuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [formData, setFormData] = useState({
@@ -9,6 +9,26 @@ export default function AdminAuthModal({ isOpen, onClose, onAuthSuccess }) {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+
+  // Opened because a request was refused (expired session): say so instead of a bare login form.
+  useEffect(() => {
+    if (!isOpen) {
+      setNotice(null);
+      return;
+    }
+    if (takeSessionExpiredNotice()) setNotice('Your session has expired. Please log in again.');
+  }, [isOpen]);
+
+  // Esc closes the dialog (unless a login request is in flight).
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, loading, onClose]);
 
   if (!isOpen) return null;
 
@@ -47,7 +67,9 @@ export default function AdminAuthModal({ isOpen, onClose, onAuthSuccess }) {
         
         {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
+          aria-label="Close login dialog"
           className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
         >
           <X className="w-5 h-5" />
@@ -66,9 +88,15 @@ export default function AdminAuthModal({ isOpen, onClose, onAuthSuccess }) {
           </div>
         </div>
 
+        {notice && !error && (
+          <div role="status" className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            {notice}
+          </div>
+        )}
+
         {/* Error Alert */}
         {error && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+          <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
             {error}
           </div>
         )}
@@ -83,7 +111,7 @@ export default function AdminAuthModal({ isOpen, onClose, onAuthSuccess }) {
                 type="email"
                 name="email"
                 required
-                placeholder="admin@tattvatech.com"
+                placeholder="name@company.com"
                 value={formData.email}
                 onChange={handleChange}
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"

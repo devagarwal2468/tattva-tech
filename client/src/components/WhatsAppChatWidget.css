@@ -268,3 +268,9 @@
     transition-duration: 1ms;
   }
 }
+
+/* A page modal (job application, article, case study...) is open: keep the floating
+   button out of the way so it never covers the form or its submit button. */
+body.modal-open .whatsapp-widget {
+  display: none;
+}

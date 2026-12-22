@@ -21,6 +21,7 @@ import {
   deleteApplication,
   downloadResume,
 } from '../../services/api';
+import { useAdminToast, AdminToast, AdminLoadError } from '../../components/admin/AdminFeedback';
 
 export default function AdminApplications({ token }) {
   const [applications, setApplications] = useState([]);
@@ -29,8 +30,11 @@ export default function AdminApplications({ token }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedApp, setSelectedApp] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
-  const [notification, setNotification] = useState(null);
+  const { toast, notify, notifyError, dismissToast } = useAdminToast();
+  const [loadError, setLoadError] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
 
   const statuses = [
     'All',
@@ -50,8 +54,9 @@ export default function AdminApplications({ token }) {
         token
       );
       setApplications(data);
+      setLoadError(null);
     } catch (err) {
-      console.error('Failed to load applications:', err);
+      setLoadError(err.message || 'Could not load this list. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -67,13 +72,33 @@ export default function AdminApplications({ token }) {
       setApplications((prev) =>
         prev.map((a) => (a._id === id ? { ...a, status: newStatus } : a))
       );
-      if (selectedApp && selectedApp._id === id) {
-        setSelectedApp({ ...selectedApp, status: newStatus });
-      }
-      setNotification(`Application status updated to "${newStatus}"`);
-      setTimeout(() => setNotification(null), 3000);
+      setSelectedApp((prev) => (prev && prev._id === id ? { ...prev, status: newStatus } : prev));
+      notify(`Application status updated to "${newStatus}"`);
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
+    }
+  };
+
+  const openApplication = (app) => {
+    setSelectedApp(app);
+    setNotesDraft(app.adminNotes || '');
+  };
+
+  const handleSaveNotes = async () => {
+    if (!selectedApp) return;
+    const id = selectedApp._id;
+    try {
+      setSavingNotes(true);
+      const res = await updateApplicationStatus(id, { adminNotes: notesDraft }, token);
+      const saved = res.data?.adminNotes ?? notesDraft.trim();
+      setApplications((prev) => prev.map((a) => (a._id === id ? { ...a, adminNotes: saved } : a)));
+      setSelectedApp((prev) => (prev && prev._id === id ? { ...prev, adminNotes: saved } : prev));
+      setNotesDraft(saved);
+      notify('Notes saved.');
+    } catch (err) {
+      notifyError(err.message || 'Could not save notes');
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -83,10 +108,9 @@ export default function AdminApplications({ token }) {
       setApplications((prev) => prev.filter((a) => a._id !== id));
       if (selectedApp && selectedApp._id === id) setSelectedApp(null);
       setDeleteConfirmId(null);
-      setNotification('Application record deleted.');
-      setTimeout(() => setNotification(null), 3000);
+      notify('Application record deleted.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
@@ -95,8 +119,7 @@ export default function AdminApplications({ token }) {
       setDownloadingId(appId);
       await downloadResume(appId, token);
     } catch (err) {
-      setNotification(`Download failed: ${err.message}`);
-      setTimeout(() => setNotification(null), 4000);
+      notifyError(`Download failed: ${err.message}`);
     } finally {
       setDownloadingId(null);
     }
@@ -124,13 +147,7 @@ export default function AdminApplications({ token }) {
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       
-      {/* Toast */}
-      {notification && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600" />
-          <span>{notification}</span>
-        </div>
-      )}
+      <AdminToast toast={toast} onDismiss={dismissToast} />
 
       {/* Filter Bar */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -179,11 +196,19 @@ export default function AdminApplications({ token }) {
             <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
             <span>Loading applicants from MongoDB...</span>
           </div>
+        ) : loadError ? (
+          <AdminLoadError message={loadError} onRetry={loadApplications} />
         ) : applications.length === 0 ? (
           <div className="py-20 text-center text-slate-400 space-y-1">
             <Users className="w-10 h-10 mx-auto text-slate-300" />
-            <div className="text-sm font-semibold text-slate-600">No candidate applications found</div>
-            <p className="text-xs">Applications submitted via the Careers page will appear here.</p>
+            <div className="text-sm font-semibold text-slate-600">
+              {statusFilter === 'All' && !searchQuery.trim() ? 'No candidate applications yet' : 'No candidate applications found'}
+            </div>
+            <p className="text-xs">
+              {statusFilter === 'All' && !searchQuery.trim()
+                ? 'Applications submitted via the Careers page will appear here.'
+                : 'Adjust your search or filter criteria.'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -249,7 +274,7 @@ export default function AdminApplications({ token }) {
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => setSelectedApp(app)}
+                          onClick={() => openApplication(app)}
                           className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50"
                           title="View Details"
                         >
@@ -275,10 +300,11 @@ export default function AdminApplications({ token }) {
       {/* ================= DETAIL MODAL ================= */}
       {selectedApp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative animate-scaleUp">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative animate-scaleUp max-h-[90vh] overflow-y-auto">
             
             <button
               onClick={() => setSelectedApp(null)}
+              aria-label="Close candidate details"
               className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
             >
               <X className="w-5 h-5" />
@@ -287,7 +313,7 @@ export default function AdminApplications({ token }) {
             <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600">
               Candidate Dossier
             </span>
-            <h3 className="text-xl font-black text-slate-900 mt-1 mb-1">
+            <h3 className="text-xl font-black text-slate-900 mt-1 mb-1 pr-8 break-words">
               {selectedApp.applicantName}
             </h3>
             <p className="text-xs text-blue-600 font-semibold mb-4">
@@ -295,9 +321,9 @@ export default function AdminApplications({ token }) {
             </p>
 
             <div className="space-y-2.5 p-4 bg-slate-50 rounded-2xl border border-slate-100 text-xs mb-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-slate-500">Email:</span>
-                <a href={`mailto:${selectedApp.email}`} className="font-bold text-blue-600 hover:underline">
+                <a href={`mailto:${selectedApp.email}`} className="font-bold text-blue-600 hover:underline break-all text-right">
                   {selectedApp.email}
                 </a>
               </div>
@@ -339,13 +365,38 @@ export default function AdminApplications({ token }) {
             {selectedApp.coverLetter && (
               <div className="space-y-1 mb-6">
                 <span className="text-xs font-bold text-slate-700">Cover Letter / Candidate Note:</span>
-                <div className="p-3 bg-white rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap max-h-36 overflow-y-auto">
+                <div className="p-3 bg-white rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
                   {selectedApp.coverLetter}
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+            <div className="space-y-1.5 mb-6">
+              <label htmlFor="application-notes" className="text-xs font-bold text-slate-700">
+                Admin Notes (only visible to admins):
+              </label>
+              <textarea
+                id="application-notes"
+                rows="3"
+                maxLength={5000}
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                placeholder="e.g. Interview on Friday 4 pm, strong React skills..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              ></textarea>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSaveNotes}
+                  disabled={savingNotes || notesDraft.trim() === (selectedApp.adminNotes || '')}
+                  className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingNotes ? 'Saving...' : 'Save Notes'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
               <button
                 onClick={() => handleDownload(selectedApp._id)}
                 disabled={downloadingId === selectedApp._id}
@@ -356,7 +407,7 @@ export default function AdminApplications({ token }) {
               </button>
 
               <a
-                href={`mailto:${selectedApp.email}?subject=Interview Invitation from Tattvaa Tech regarding ${selectedApp.jobTitle}`}
+                href={`mailto:${selectedApp.email}?subject=${encodeURIComponent(`Interview Invitation from Tattvaa Tech regarding ${selectedApp.jobTitle}`)}`}
                 className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow hover:bg-blue-700 flex items-center gap-1.5"
               >
                 <Mail className="w-3.5 h-3.5" />

@@ -12,6 +12,9 @@ cloudinary.config({
 
 export { cloudinary };
 
+// Test-only shortcuts (fake upload storage) never switch on in a deployed function.
+export const IS_TEST = process.env.NODE_ENV === 'test' && !process.env.VERCEL;
+
 // Vercel functions reject request bodies above 4.5 MB, so the default stays below that.
 // On a host without that limit (Render, VPS) raise it with MAX_UPLOAD_MB.
 export const MAX_UPLOAD_BYTES = Math.min(Number(process.env.MAX_UPLOAD_MB) || 4, 15) * 1024 * 1024;
@@ -47,6 +50,10 @@ export const isCloudinaryUrl = (url) => {
 
 export const destroyCloudinaryAsset = async (url, resourceType = 'image') => {
   if (!url || !isCloudinaryUrl(url)) return;
+  if (IS_TEST) {
+    testUploads.delete(url); // test storage: nothing was sent to Cloudinary
+    return;
+  }
   const publicId = extractPublicId(url);
   if (!publicId) return;
   try {
@@ -137,6 +144,11 @@ const resumeFileFilter = (req, file, cb) => {
 
 // Automated tests run without a Cloudinary account: files are read into memory and
 // given a fake Cloudinary URL. Never active outside NODE_ENV=test.
+// The bytes are kept (test runs only) so that downloads and deletions can be checked too.
+const testUploads = new Map();
+export const readTestUpload = (url) => (IS_TEST ? testUploads.get(url) || null : null);
+export const testUploadCount = () => testUploads.size;
+
 const testStorage = {
   _handleFile(req, file, cb) {
     const chunks = [];
@@ -144,17 +156,18 @@ const testStorage = {
     file.stream.on('error', cb);
     file.stream.on('end', () => {
       const kind = file.fieldname === 'resume' ? 'raw' : 'image';
-      cb(null, {
-        size: Buffer.concat(chunks).length,
-        path: `https://res.cloudinary.com/test-cloud/${kind}/upload/v1/tattvaa-tech/test/${crypto.randomBytes(6).toString('hex')}-${file.originalname}`,
-      });
+      const buffer = Buffer.concat(chunks);
+      const url = `https://res.cloudinary.com/test-cloud/${kind}/upload/v1/tattvaa-tech/test/${crypto.randomBytes(6).toString('hex')}-${file.originalname}`;
+      testUploads.set(url, buffer);
+      cb(null, { size: buffer.length, path: url });
     });
   },
   _removeFile(req, file, cb) {
+    testUploads.delete(file.path);
     cb(null);
   },
 };
-const storageFor = (real) => (process.env.NODE_ENV === 'test' ? testStorage : real);
+const storageFor = (real) => (IS_TEST ? testStorage : real);
 
 // fieldSize must fit a long article sent as multipart (Insights editor): 256 KB.
 const limits = { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 30, fieldSize: 256 * 1024 };
@@ -163,7 +176,7 @@ const limits = { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 30, fieldSize: 25
 const requireCloudinary = (req, res, next) => {
   req.uploadLimitBytes = MAX_UPLOAD_BYTES;
   const isMultipart = (req.headers['content-type'] || '').startsWith('multipart/form-data');
-  if (isMultipart && !process.env.CLOUDINARY_CLOUD_NAME && process.env.NODE_ENV !== 'test') {
+  if (isMultipart && !process.env.CLOUDINARY_CLOUD_NAME && !IS_TEST) {
     return res.status(503).json({ success: false, message: 'File uploads are not configured on the server yet.' });
   }
   next();

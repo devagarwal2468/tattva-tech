@@ -8,6 +8,9 @@ const PREVIEW_TYPES = ['crm_dark', 'mobile_shop', 'analytics_dark', 'custom_imag
 // Note: no demo projects are inserted any more. The old code auto-published four
 // sample case studies with invented client names and metrics when the collection was empty.
 
+// "Uploaded image" style without an image would render an empty card: use the default mockup.
+const mockupFor = (previewType, coverImage) => (previewType === 'custom_image' && !coverImage ? 'crm_dark' : previewType);
+
 const projectFields = (body = {}) => {
   const out = {};
   if (body.title !== undefined) out.title = text(body.title, 150, 'Title');
@@ -78,7 +81,7 @@ export const createProject = async (req, res, next) => {
 
     const project = await Project.create({
       ...f,
-      previewType: f.previewType || (f.coverImage ? 'custom_image' : 'crm_dark'),
+      previewType: mockupFor(f.previewType || (f.coverImage ? 'custom_image' : 'crm_dark'), f.coverImage),
       isPublished: f.isPublished ?? true,
     });
     return res.status(201).json({ success: true, message: 'Project created successfully.', data: project });
@@ -105,15 +108,19 @@ export const updateProject = async (req, res, next) => {
     }
 
     const oldImage = project.coverImage;
+    if (f.previewType === '') delete f.previewType;
     if (req.file) {
       f.coverImage = req.file.path;
       if (!f.previewType || f.previewType === 'crm_dark') f.previewType = 'custom_image';
+    } else if (bool(req.body?.removeCoverImage)) {
+      f.coverImage = ''; // admin removed the image in the editor
     }
-    if (f.previewType === '') delete f.previewType;
 
     Object.assign(project, f);
+    project.previewType = mockupFor(project.previewType, project.coverImage);
     const updated = await project.save();
-    if (req.file && oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
+    // The replaced / removed image is deleted from storage only after the record is saved.
+    if (oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
 
     return res.status(200).json({ success: true, message: 'Project updated successfully.', data: updated });
   } catch (error) {

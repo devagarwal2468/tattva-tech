@@ -20,10 +20,9 @@ export default function ServiceCard({
   const accent = accentColors[accentColor] || accentColors.blue;
 
   return (
-    <article
+    <div
       role="button"
       tabIndex={0}
-      aria-label={`Learn more about ${title}`}
       onClick={onLearnMore}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -31,7 +30,7 @@ export default function ServiceCard({
           onLearnMore();
         }
       }}
-      className="service-card"
+      className="service-card tilt-card"
       style={{ '--service-accent': accent }}
     >
       <div className="service-card-content">
@@ -56,6 +55,6 @@ export default function ServiceCard({
           <ArrowRight className="service-card-arrow h-4 w-4" aria-hidden="true" />
         </span>
       </div>
-    </article>
+    </div>
   );
 }

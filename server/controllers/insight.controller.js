@@ -8,6 +8,9 @@ const VISUALS = ['robot', 'laptop', 'code', 'custom_image'];
 // auto-inserted three articles credited to invented staff names). The public
 // Insights section still shows its built-in articles when the database has none.
 
+// "Uploaded image" style without an image would render an empty card: use the default visual.
+const visualFor = (previewVisual, coverImage) => (previewVisual === 'custom_image' && !coverImage ? 'robot' : previewVisual);
+
 const insightFields = (body = {}) => {
   const out = {};
   if (body.title !== undefined) out.title = text(body.title, 200, 'Title');
@@ -78,7 +81,7 @@ export const createInsight = async (req, res, next) => {
       author: f.author || 'Tattva Tech Team',
       readTime: f.readTime || '5 min read',
       date: f.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      previewVisual: f.previewVisual || (f.coverImage ? 'custom_image' : 'robot'),
+      previewVisual: visualFor(f.previewVisual || (f.coverImage ? 'custom_image' : 'robot'), f.coverImage),
       isPublished: f.isPublished ?? true,
       isFeatured: f.isFeatured ?? false,
     });
@@ -110,11 +113,15 @@ export const updateInsight = async (req, res, next) => {
     if (req.file) {
       f.coverImage = req.file.path;
       if ((f.previewVisual || insight.previewVisual) === 'robot') f.previewVisual = 'custom_image';
+    } else if (bool(req.body?.removeCoverImage)) {
+      f.coverImage = ''; // admin removed the image in the editor
     }
 
     Object.assign(insight, f);
+    insight.previewVisual = visualFor(insight.previewVisual, insight.coverImage);
     const updated = await insight.save();
-    if (req.file && oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
+    // The replaced / removed image is deleted from storage only after the record is saved.
+    if (oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
 
     return res.status(200).json({ success: true, message: 'Insight updated successfully.', data: updated });
   } catch (error) {

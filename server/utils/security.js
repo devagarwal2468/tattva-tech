@@ -5,7 +5,9 @@
 export const str = (value, maxLength = 10000) => {
   if (typeof value === 'number' || typeof value === 'boolean') value = String(value);
   if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLength);
+  // Browsers send line breaks in multipart forms (the admin editors, the careers form) as CRLF.
+  // Stored text always uses "\n" so lengths, previews and edits behave the same everywhere.
+  return value.replace(/\r\n?/g, '\n').trim().slice(0, maxLength);
 };
 
 // Like str(), but a value longer than maxLength is an error (HTTP 400) instead of being cut off.

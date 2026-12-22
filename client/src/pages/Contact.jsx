@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Mail,
   Phone,
@@ -14,7 +14,13 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { sendContactMessage } from '../services/contactService';
+import { siteConfig } from '../config/siteConfig';
 import './Contact.css';
+
+// Same limits and email rule as the API, so visitors see a problem before sending.
+const LIMITS = { name: 100, email: 254, company: 120, message: 2000 };
+const EMAIL_RULE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[A-Za-z]{2,24}$/;
+const WHATSAPP_URL = `https://wa.me/${siteConfig.whatsappNumber}?text=${encodeURIComponent('Hello Tattvaa Tech Team! I would like to discuss a project.')}`;
 
 export default function Contact() {
   const [formData, setFormData] = useState({
@@ -27,6 +33,9 @@ export default function Contact() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState(null);
+  // true when the message could not be sent (server/network), so we also offer WhatsApp
+  const [sendFailed, setSendFailed] = useState(false);
+  const sendingRef = useRef(false);
 
   const handleSculpturePointerMove = (event) => {
     if (
@@ -50,36 +59,58 @@ export default function Contact() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-    if (error) setError(null);
+    if (error) {
+      setError(null);
+      setSendFailed(false);
+    }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (sendingRef.current) return; // a second click/Enter while the first request is running
     setError(null);
     setSuccess(null);
+    setSendFailed(false);
+
+    const payload = {
+      name: formData.name.trim(),
+      email: formData.email.trim(),
+      company: formData.company.trim(),
+      message: formData.message.trim(),
+    };
 
     // Client-side quick validation
-    if (!formData.name.trim() || !formData.email.trim() || !formData.message.trim()) {
+    if (!payload.name || !payload.email || !payload.message) {
       setError('Please fill in all required fields (Name, Email, Message).');
+      return;
+    }
+    if (!EMAIL_RULE.test(payload.email)) {
+      setError('Please enter a valid email address, for example name@example.com.');
       return;
     }
 
     try {
+      sendingRef.current = true;
       setLoading(true);
-      const res = await sendContactMessage(formData);
+      const res = await sendContactMessage(payload);
       setSuccess(res.message || 'Your message has been sent successfully! We will contact you soon.');
       setFormData({ name: '', email: '', company: '', message: '' });
 
       // Trigger festive celebratory confetti
-      confetti({
-        particleCount: 80,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ['#2563eb', '#38bdf8', '#0ea5e9', '#60a5fa'],
-      });
+      if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        confetti({
+          particleCount: 80,
+          spread: 70,
+          origin: { y: 0.6 },
+          colors: ['#2563eb', '#38bdf8', '#0ea5e9', '#60a5fa'],
+        });
+      }
     } catch (err) {
+      // What the visitor typed stays in the form so nothing is lost.
       setError(err.message || 'Something went wrong while sending your message. Please try again.');
+      setSendFailed(true);
     } finally {
+      sendingRef.current = false;
       setLoading(false);
     }
   };
@@ -257,7 +288,7 @@ export default function Contact() {
 
               {/* Status messages */}
               {success && (
-                <div className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2.5 animate-fadeIn">
+                <div role="status" className="mb-6 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2.5 animate-fadeIn">
                   <CheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
                   <div>
                     <div className="font-bold">Message Delivered</div>
@@ -267,68 +298,99 @@ export default function Contact() {
               )}
 
               {error && (
-                <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 animate-fadeIn">
+                <div role="alert" className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 animate-fadeIn">
                   <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
                   <div>
                     <div className="font-bold">Submission Notice</div>
                     <div className="mt-0.5">{error}</div>
+                    {sendFailed && (
+                      <a
+                        href={WHATSAPP_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1.5 inline-block font-bold underline"
+                      >
+                        Message us on WhatsApp
+                      </a>
+                    )}
                   </div>
                 </div>
               )}
 
               {/* Form */}
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} noValidate className="space-y-4">
                 
                 {/* Your Name */}
                 <div>
+                  <label htmlFor="contact-name" className="sr-only">Your name</label>
                   <input
                     type="text"
+                    id="contact-name"
                     name="name"
+                    maxLength={LIMITS.name}
+                    autoComplete="name"
                     required
                     placeholder="Your Name"
                     value={formData.name}
                     onChange={handleChange}
-                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all"
+                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all"
                   />
                 </div>
 
                 {/* Your Email */}
                 <div>
+                  <label htmlFor="contact-email" className="sr-only">Your email</label>
                   <input
                     type="email"
+                    id="contact-email"
                     name="email"
+                    maxLength={LIMITS.email}
+                    autoComplete="email"
                     required
                     placeholder="Your Email"
                     value={formData.email}
                     onChange={handleChange}
-                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all"
+                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all"
                   />
                 </div>
 
                 {/* Company (Optional) */}
                 <div>
+                  <label htmlFor="contact-company" className="sr-only">Company (optional)</label>
                   <input
                     type="text"
+                    id="contact-company"
                     name="company"
+                    maxLength={LIMITS.company}
+                    autoComplete="organization"
                     placeholder="Company (Optional)"
                     value={formData.company}
                     onChange={handleChange}
-                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all"
+                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all"
                   />
                 </div>
 
                 {/* Tell us about your project... */}
                 <div>
+                  <label htmlFor="contact-message" className="sr-only">Tell us about your project</label>
                   <textarea
+                    id="contact-message"
                     name="message"
-                    maxLength={2000}
+                    maxLength={LIMITS.message}
+                    aria-describedby="contact-message-count"
                     rows="4"
                     required
                     placeholder="Tell us about your project..."
                     value={formData.message}
                     onChange={handleChange}
-                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all resize-none"
+                    className="w-full px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/60 text-slate-900 placeholder:text-slate-400 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 focus:bg-white transition-all resize-none"
                   ></textarea>
+                  <div
+                    id="contact-message-count"
+                    className={`mt-1 text-right text-[11px] ${formData.message.length >= LIMITS.message ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}
+                  >
+                    {formData.message.length} / {LIMITS.message}
+                  </div>
                 </div>
 
                 {/* Send Message Button (Screen 7) */}
@@ -385,7 +447,7 @@ export default function Contact() {
                 alt="DLF CyberHub in Gurugram"
                 className="location-card-image"
                 loading="lazy"
-                src="/images/gurugram-landmark.png"
+                src="/images/gurugram-landmark-web.jpg"
               />
               <div className="location-card-shade" />
               <div className="location-card-content">
@@ -434,7 +496,7 @@ export default function Contact() {
                 alt="Gandhi Park in Saharanpur at sunset"
                 className="location-card-image location-card-image-saharanpur"
                 loading="lazy"
-                src="/images/saharanpur-office.png"
+                src="/images/saharanpur-office-web.jpg"
               />
               <div className="location-card-shade" />
               <div className="location-card-content">

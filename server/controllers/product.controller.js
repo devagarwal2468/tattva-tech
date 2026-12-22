@@ -25,6 +25,9 @@ const parseMetrics = (value) => {
   };
 };
 
+// "Uploaded image" style without an image would render an empty card: use the default mockup.
+const mockupFor = (previewType, coverImage) => (previewType === 'custom_image' && !coverImage ? 'mail' : previewType);
+
 const productFields = (body = {}) => {
   const out = {};
   if (body.name !== undefined) out.name = text(body.name, 100, 'Name');
@@ -100,7 +103,7 @@ export const createProduct = async (req, res, next) => {
       badge: 'Flagship',
       icon: 'Send',
       ...f,
-      previewType: f.previewType || (f.coverImage ? 'custom_image' : 'mail'),
+      previewType: mockupFor(f.previewType || (f.coverImage ? 'custom_image' : 'mail'), f.coverImage),
       isPublished: f.isPublished ?? true,
     });
     return res.status(201).json({ success: true, message: 'Product created successfully.', data: product });
@@ -131,11 +134,15 @@ export const updateProduct = async (req, res, next) => {
     if (req.file) {
       f.coverImage = req.file.path;
       if ((f.previewType || product.previewType) === 'mail') f.previewType = 'custom_image';
+    } else if (bool(req.body?.removeCoverImage)) {
+      f.coverImage = ''; // admin removed the image in the editor
     }
 
     Object.assign(product, f);
+    product.previewType = mockupFor(product.previewType, product.coverImage);
     const updated = await product.save();
-    if (req.file && oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
+    // The replaced / removed image is deleted from storage only after the record is saved.
+    if (oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
 
     return res.status(200).json({ success: true, message: 'Product updated successfully.', data: updated });
   } catch (error) {

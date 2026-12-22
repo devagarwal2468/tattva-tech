@@ -304,7 +304,15 @@ export default function Home({ setActivePage }) {
         <div className="mt-20 grid grid-cols-1 md:grid-cols-3 gap-8">
           
           <div
+            role="link"
+            tabIndex={0}
             onClick={() => setActivePage('services')}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setActivePage('services');
+              }
+            }}
             className="group bg-gradient-to-br from-white to-blue-50/50 p-7 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer hover:-translate-y-1"
           >
             <div className="w-12 h-12 rounded-xl bg-blue-100/80 text-blue-600 flex items-center justify-center mb-5">
@@ -322,7 +330,15 @@ export default function Home({ setActivePage }) {
           </div>
 
           <div
+            role="link"
+            tabIndex={0}
             onClick={() => setActivePage('products')}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setActivePage('products');
+              }
+            }}
             className="group bg-gradient-to-br from-white to-cyan-50/50 p-7 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer hover:-translate-y-1"
           >
             <div className="w-12 h-12 rounded-xl bg-cyan-100/80 text-cyan-600 flex items-center justify-center mb-5">
@@ -340,7 +356,15 @@ export default function Home({ setActivePage }) {
           </div>
 
           <div
+            role="link"
+            tabIndex={0}
             onClick={() => setActivePage('about')}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                setActivePage('about');
+              }
+            }}
             className="group bg-gradient-to-br from-white to-indigo-50/50 p-7 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer hover:-translate-y-1"
           >
             <div className="w-12 h-12 rounded-xl bg-indigo-100/80 text-indigo-600 flex items-center justify-center mb-5">

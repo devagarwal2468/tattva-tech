@@ -11,7 +11,10 @@ const parseDeadline = (value) => {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? undefined : d;
+  if (typeof value !== 'string' || Number.isNaN(d.getTime())) {
+    throw Object.assign(new Error('Deadline is not a valid date.'), { status: 400 });
+  }
+  return d;
 };
 
 // Builds a clean update object from the request: only known fields, right types.
@@ -40,6 +43,8 @@ const invalidEnum = (fields) => {
 };
 
 // @route   GET /api/jobs   (public: only published jobs)
+// Vacancies whose deadline has passed are still listed (the careers page shows them as closed);
+// applying to them is refused in application.controller.js.
 export const getPublicJobs = async (req, res, next) => {
   try {
     const jobs = await Job.find({ status: 'Published' }).sort({ createdAt: -1 });

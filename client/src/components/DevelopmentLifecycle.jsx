@@ -179,7 +179,7 @@ export default function DevelopmentLifecycle() {
                       <span className="lifecycle-dashboard-kicker">PROJECT DASHBOARD</span>
                       <h3>Build progress</h3>
                     </div>
-                    <span className="lifecycle-live-dot" aria-label="Project active" />
+                    <span className="lifecycle-live-dot" role="img" aria-label="Project active" />
                   </div>
 
                   <div className="lifecycle-progress-card">

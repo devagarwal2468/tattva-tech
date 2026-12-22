@@ -30,6 +30,7 @@ import {
   togglePublishProduct,
   deleteProduct,
 } from '../../services/api';
+import { useAdminToast, AdminToast, AdminLoadError, imageFileProblem } from '../../components/admin/AdminFeedback';
 
 export default function AdminProducts({ token }) {
   const [products, setProducts] = useState([]);
@@ -42,7 +43,8 @@ export default function AdminProducts({ token }) {
   const [editingProduct, setEditingProduct] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [notification, setNotification] = useState(null);
+  const { toast, notify, notifyError, dismissToast } = useAdminToast();
+  const [loadError, setLoadError] = useState(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -55,15 +57,16 @@ export default function AdminProducts({ token }) {
     description: '',
     productUrl: '',
     features: '',
-    activeUsers: '10K+',
-    deliveryRate: '98%',
-    engagement: '3x',
+    activeUsers: '',
+    deliveryRate: '',
+    engagement: '',
     isFeatured: false,
     isPublished: true,
     order: 0,
   });
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [coverImagePreview, setCoverImagePreview] = useState('');
+  const [removeCoverImage, setRemoveCoverImage] = useState(false);
 
   const categories = ['All', 'Marketing', 'CRM', 'AI Agents', 'Analytics'];
   const iconOptions = [
@@ -92,8 +95,9 @@ export default function AdminProducts({ token }) {
         token
       );
       setProducts(data);
+      setLoadError(null);
     } catch (err) {
-      console.error('Failed to load products:', err);
+      setLoadError(err.message || 'Could not load this list. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -114,16 +118,18 @@ export default function AdminProducts({ token }) {
       previewType: 'mail',
       description: '',
       productUrl: '',
-      features: 'High Deliverability, Real-time Analytics, 24/7 Automation',
-      activeUsers: '10K+',
-      deliveryRate: '98%',
-      engagement: '3x',
+      // Empty on purpose: pre-filled numbers / features could be published without being true.
+      features: '',
+      activeUsers: '',
+      deliveryRate: '',
+      engagement: '',
       isFeatured: false,
       isPublished: true,
       order: products.length + 1,
     });
     setCoverImageFile(null);
     setCoverImagePreview('');
+    setRemoveCoverImage(false);
     setIsModalOpen(true);
   };
 
@@ -139,31 +145,46 @@ export default function AdminProducts({ token }) {
       description: product.description || '',
       productUrl: product.productUrl || '',
       features: Array.isArray(product.features) ? product.features.join(', ') : '',
-      activeUsers: product.metrics?.activeUsers || '10K+',
-      deliveryRate: product.metrics?.deliveryRate || '98%',
-      engagement: product.metrics?.engagement || '3x',
+      activeUsers: product.metrics?.activeUsers || '',
+      deliveryRate: product.metrics?.deliveryRate || '',
+      engagement: product.metrics?.engagement || '',
       isFeatured: product.isFeatured || false,
       isPublished: product.isPublished,
       order: product.order || 0,
     });
     setCoverImageFile(null);
     setCoverImagePreview(product.coverImage || '');
+    setRemoveCoverImage(false);
     setIsModalOpen(true);
   };
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      setCoverImageFile(file);
-      setCoverImagePreview(URL.createObjectURL(file));
-      setFormData((prev) => ({ ...prev, previewType: 'custom_image' }));
+    e.target.value = ''; // so the same file can be chosen again after an error or removal
+    if (!file) return;
+    const problem = imageFileProblem(file);
+    if (problem) {
+      notifyError(problem);
+      return;
     }
+    setCoverImageFile(file);
+    setCoverImagePreview(URL.createObjectURL(file));
+    setRemoveCoverImage(false);
+    setFormData((prev) => ({ ...prev, previewType: 'custom_image' }));
+  };
+
+  // Removes a newly chosen file, or marks the saved image for removal on save.
+  const handleImageRemove = () => {
+    setCoverImageFile(null);
+    setCoverImagePreview('');
+    setRemoveCoverImage(Boolean(editingProduct?.coverImage));
+    setFormData((prev) => (prev.previewType === 'custom_image' ? { ...prev, previewType: 'mail' } : prev));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.tagline.trim()) {
-      alert('Please provide product name and tagline.');
+      notifyError('Please provide product name and tagline.');
       return;
     }
 
@@ -193,21 +214,22 @@ export default function AdminProducts({ token }) {
 
       if (coverImageFile) {
         data.append('coverImage', coverImageFile);
+      } else if (removeCoverImage) {
+        data.append('removeCoverImage', 'true');
       }
 
       if (editingProduct) {
         await updateProduct(editingProduct._id, data, token);
-        setNotification('Product updated successfully.');
+        notify('Product updated successfully.');
       } else {
         await createProduct(data, token);
-        setNotification('New product added to catalog.');
+        notify('New product added to catalog.');
       }
 
       setIsModalOpen(false);
       loadProducts();
-      setTimeout(() => setNotification(null), 3000);
     } catch (err) {
-      alert(err.message || 'Operation failed');
+      notifyError(err.message || 'Operation failed');
     } finally {
       setSubmitting(false);
     }
@@ -219,10 +241,9 @@ export default function AdminProducts({ token }) {
       setProducts((prev) =>
         prev.map((p) => (p._id === id ? { ...p, isPublished: res.data.isPublished } : p))
       );
-      setNotification(`Product publication status changed.`);
-      setTimeout(() => setNotification(null), 3000);
+      notify(res.data.isPublished ? 'Product published on the website.' : 'Product hidden from the website.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
@@ -231,10 +252,9 @@ export default function AdminProducts({ token }) {
       await deleteProduct(id, token);
       setProducts((prev) => prev.filter((p) => p._id !== id));
       setDeleteConfirmId(null);
-      setNotification('Product deleted from database.');
-      setTimeout(() => setNotification(null), 3000);
+      notify('Product deleted from database.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
@@ -260,13 +280,7 @@ export default function AdminProducts({ token }) {
 
   return (
     <div className="space-y-6 text-left animate-fadeIn">
-      {/* Toast Notification */}
-      {notification && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600" />
-          <span>{notification}</span>
-        </div>
-      )}
+      <AdminToast toast={toast} onDismiss={dismissToast} />
 
       {/* Header Bar */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -328,6 +342,8 @@ export default function AdminProducts({ token }) {
             <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
             <span>Loading products from MongoDB...</span>
           </div>
+        ) : loadError ? (
+          <AdminLoadError message={loadError} onRetry={loadProducts} />
         ) : products.length === 0 ? (
           <div className="py-20 text-center text-slate-400 space-y-1">
             <Layers className="w-10 h-10 mx-auto text-slate-300" />
@@ -393,8 +409,8 @@ export default function AdminProducts({ token }) {
                     </td>
 
                     <td className="py-3.5 px-4 text-[10px] text-slate-500 font-mono">
-                      <div>Users: {p.metrics?.activeUsers || '10K+'}</div>
-                      <div>Delivery: {p.metrics?.deliveryRate || '98%'}</div>
+                      <div>Users: {p.metrics?.activeUsers || '—'}</div>
+                      <div>Delivery: {p.metrics?.deliveryRate || '—'}</div>
                     </td>
 
                     <td className="py-3.5 px-4">
@@ -569,7 +585,7 @@ export default function AdminProducts({ token }) {
                     <span>Upload Image</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       onChange={handleImageChange}
                       className="hidden"
                     />
@@ -583,10 +599,9 @@ export default function AdminProducts({ token }) {
                       />
                       <button
                         type="button"
-                        onClick={() => {
-                          setCoverImageFile(null);
-                          setCoverImagePreview('');
-                        }}
+                        onClick={handleImageRemove}
+                        aria-label="Remove image"
+                        title="Remove image"
                         className="absolute -top-1 -right-1 bg-rose-500 text-white rounded-full p-0.5"
                       >
                         <X className="w-3 h-3" />

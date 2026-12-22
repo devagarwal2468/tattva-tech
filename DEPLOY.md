@@ -95,5 +95,5 @@ npm ci && npm run dev                # http://localhost:5000
 cd ../client && npm ci && npm run dev  # http://localhost:5173 (proxies /api to :5000)
 ```
 
-Tests: `cd server && npm test` (48 API tests, in-memory MongoDB) ·
-`cd qa && npm install && npm run e2e` (full browser test with Chrome; no Cloudinary needed).
+Tests: `cd server && npm test` (67 API tests, in-memory MongoDB) · browser suites with Chrome
+(no Cloudinary needed): `cd qa && npm install && node run-e2e.mjs && node admin-e2e.mjs && node public-e2e.mjs`.

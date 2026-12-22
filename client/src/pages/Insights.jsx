@@ -12,9 +12,57 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { fetchPublicInsights } from '../services/api';
+import Modal from '../components/Modal';
+
+// Date shown on a card: the date typed in the admin panel, otherwise the day the article was created.
+const articleDate = (article) => {
+  if (article.date) return article.date;
+  const created = article.createdAt ? new Date(article.createdAt) : null;
+  if (!created || Number.isNaN(created.getTime())) return '';
+  return created.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+// Article text is plain text with optional "### Heading" lines (the format the admin editor
+// and the built-in articles use). Blank lines separate paragraphs. Rendered as real headings
+// and paragraphs, never as HTML, so article text can not inject markup.
+const renderArticleContent = (content) => {
+  const blocks = [];
+  let paragraph = [];
+  const flush = () => {
+    if (paragraph.length) blocks.push({ type: 'p', text: paragraph.join('\n') });
+    paragraph = [];
+  };
+  String(content || '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .forEach((line) => {
+      const heading = line.match(/^\s{0,3}#{1,6}\s+(.*\S)\s*$/);
+      if (heading) {
+        flush();
+        blocks.push({ type: 'h', text: heading[1].replace(/\s+#+$/, '') });
+      } else if (!line.trim()) {
+        flush();
+      } else {
+        paragraph.push(line);
+      }
+    });
+  flush();
+  return blocks.map((block, index) =>
+    block.type === 'h' ? (
+      <h3 key={index} className="text-base font-bold text-slate-900 pt-2">
+        {block.text}
+      </h3>
+    ) : (
+      <p key={index} className="whitespace-pre-line break-words">
+        {block.text}
+      </p>
+    )
+  );
+};
 
 export default function Insights({ setActivePage }) {
   const [selectedArticle, setSelectedArticle] = useState(null);
+  const [brokenCovers, setBrokenCovers] = useState({});
   const [articles, setArticles] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -104,13 +152,15 @@ As speed increases, automated continuous security scanning, automated linting, a
     loadData();
   }, []);
 
-  const renderVisual = (type, coverImage) => {
-    if (coverImage) {
+  const renderVisual = (type, coverImage, title = '') => {
+    if (coverImage && !brokenCovers[coverImage]) {
       return (
         <div className="w-full h-44 rounded-xl overflow-hidden bg-slate-900 border border-slate-800">
           <img
             src={coverImage}
-            alt="Article Visual"
+            alt={title ? `Cover image: ${title}` : 'Article cover image'}
+            loading="lazy"
+            onError={() => setBrokenCovers((prev) => ({ ...prev, [coverImage]: true }))}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           />
         </div>
@@ -197,8 +247,9 @@ As speed increases, automated continuous security scanning, automated linting, a
           </div>
 
           <button
+            type="button"
             onClick={() => {
-              window.scrollTo({ top: 300, behavior: 'smooth' });
+              document.getElementById('insights-articles')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
             className="flex items-center gap-2 px-6 py-3 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-md shadow-blue-500/25 transition-all self-start lg:self-auto"
           >
@@ -208,17 +259,26 @@ As speed increases, automated continuous security scanning, automated linting, a
         </div>
 
         {/* ================= ARTICLES GRID ================= */}
-        <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        <div id="insights-articles" className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 scroll-mt-28">
           {articles.map((art) => (
             <div
               key={art._id || art.id}
+              role="button"
+              tabIndex={0}
               onClick={() => setSelectedArticle(art)}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  setSelectedArticle(art);
+                }
+              }}
               className="insights-card group bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer flex flex-col justify-between hover:-translate-y-1.5"
             >
               <div>
                 {/* Visual Thumbnail */}
                 <div className="mb-5 rounded-xl overflow-hidden shadow-sm group-hover:scale-[1.01] transition-transform">
-                  {renderVisual(art.previewVisual, art.coverImage)}
+                  {renderVisual(art.previewVisual, art.coverImage, art.title)}
                 </div>
 
                 {/* Tag */}
@@ -243,7 +303,7 @@ As speed increases, automated continuous security scanning, automated linting, a
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
                 <div className="flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5" />
-                  <span>{art.date}</span>
+                  <span>{articleDate(art)}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5" />
@@ -258,37 +318,31 @@ As speed increases, automated continuous security scanning, automated linting, a
 
       {/* ================= ARTICLE READER MODAL ================= */}
       {selectedArticle && (
-        <div className="tilt-exempt-modal fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative max-h-[90vh] overflow-y-auto">
-            
-            <button
-              onClick={() => setSelectedArticle(null)}
-              className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
+        <Modal onClose={() => setSelectedArticle(null)} label={`Article: ${selectedArticle.title}`}>
             <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">
               {selectedArticle.tag}
             </span>
 
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2 mb-3 leading-tight">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2 mb-3 leading-tight pr-8">
               {selectedArticle.title}
             </h2>
 
-            <div className="flex items-center gap-4 text-xs text-slate-500 pb-4 mb-6 border-b border-slate-100">
-              <span>By {selectedArticle.author}</span>
-              <span>•</span>
-              <span>{selectedArticle.date}</span>
-              <span>•</span>
-              <span>{selectedArticle.readTime}</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pb-4 mb-6 border-b border-slate-100">
+              {[selectedArticle.author && `By ${selectedArticle.author}`, articleDate(selectedArticle), selectedArticle.readTime]
+                .filter(Boolean)
+                .map((item, index) => (
+                  <React.Fragment key={item}>
+                    {index > 0 && <span aria-hidden="true">•</span>}
+                    <span>{item}</span>
+                  </React.Fragment>
+                ))}
             </div>
 
-            <div className="prose prose-slate max-w-none text-sm text-slate-700 leading-relaxed space-y-4 whitespace-pre-line">
-              {selectedArticle.content}
+            <div className="max-w-none text-sm text-slate-700 leading-relaxed space-y-4">
+              {renderArticleContent(selectedArticle.content)}
             </div>
 
-            <div className="mt-8 pt-4 border-t border-slate-100 flex items-center justify-between">
+            <div className="mt-8 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-slate-500">Enjoyed this insight? Let's connect.</span>
               <button
                 onClick={() => {
@@ -300,8 +354,7 @@ As speed increases, automated continuous security scanning, automated linting, a
                 Start a Conversation
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

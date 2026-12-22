@@ -13,6 +13,7 @@ import {
   FolderGit2,
 } from 'lucide-react';
 import { fetchPublicProjects } from '../services/api';
+import Modal from '../components/Modal';
 import './Work.css';
 
 export default function Work({ setActivePage }) {
@@ -23,30 +24,56 @@ export default function Work({ setActivePage }) {
 
   const filters = ['All', 'Web Apps', 'Mobile Apps', 'SaaS Products', 'AI Solutions'];
 
-  const loadProjects = async () => {
-    try {
-      setLoading(true);
-      const data = await fetchPublicProjects(activeFilter);
-      setProjects(data);
-    } catch (err) {
-      console.error('Failed to load published projects:', err);
-    } finally {
-      setLoading(false);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [brokenCovers, setBrokenCovers] = useState({});
+
+  // Loads the projects of the chosen filter. If the visitor switches filter quickly,
+  // only the answer for the latest choice is used (older answers are ignored).
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(false);
+    fetchPublicProjects(activeFilter)
+      .then((data) => {
+        if (cancelled) return;
+        setProjects(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn('Could not load published projects:', err);
+        setProjects([]);
+        setLoadError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFilter, reloadKey]);
+
+  const openCaseStudyWithKeyboard = (event, study) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      setSelectedCaseStudy(study);
     }
   };
 
-  useEffect(() => {
-    loadProjects();
-  }, [activeFilter]);
+  // Only http(s) links are ever put into an <a href>.
+  const safeUrl = (url) => (typeof url === 'string' && /^https?:\/\//i.test(url) ? url : '');
 
   const renderVisualPreview = (study) => {
     // If a custom image was uploaded, display it with high fidelity
-    if (study.coverImage) {
+    if (study.coverImage && !brokenCovers[study._id]) {
       return (
         <div className="w-full h-52 bg-slate-900 rounded-xl overflow-hidden border border-slate-800">
           <img
             src={study.coverImage}
             alt={study.title}
+            loading="lazy"
+            onError={() => setBrokenCovers((prev) => ({ ...prev, [study._id]: true }))}
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           />
         </div>
@@ -113,9 +140,9 @@ export default function Work({ setActivePage }) {
                     </div>
                   </div>
                 </div>
-                <button className="w-full py-1 bg-blue-600 text-white text-[7px] font-bold rounded">
+                <div className="w-full py-1 bg-blue-600 text-white text-[7px] font-bold rounded text-center">
                   Instant Pay →
-                </button>
+                </div>
               </div>
             </div>
           </div>
@@ -131,7 +158,7 @@ export default function Work({ setActivePage }) {
             </div>
             <div className="flex items-end justify-between h-20 px-2 my-auto gap-2">
               {[45, 75, 55, 95, 80, 100, 70, 88, 92, 60].map((val, i) => (
-                <div key={i} className="flex-1 flex flex-col items-center">
+                <div key={i} className="flex-1 h-full flex flex-col justify-end items-center">
                   <div
                     style={{ height: `${val}%` }}
                     className={`w-full rounded-t ${
@@ -175,12 +202,14 @@ export default function Work({ setActivePage }) {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
         {/* ================= FILTER PILLS (Screen 6) ================= */}
-        <div className="mt-8 flex flex-wrap items-center gap-2.5">
+        <div className="mt-8 flex flex-wrap items-center gap-2.5" role="group" aria-label="Filter projects by type">
           {filters.map((filter) => {
             const isActive = activeFilter === filter;
             return (
               <button
                 key={filter}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => setActiveFilter(filter)}
                 className={`px-4 py-2 rounded-full text-xs font-semibold transition-all duration-200 ${
                   isActive
@@ -196,22 +225,58 @@ export default function Work({ setActivePage }) {
 
         {/* ================= CASE STUDIES GRID (Screen 6) ================= */}
         {loading ? (
-          <div className="py-24 text-center text-xs text-slate-400 flex flex-col items-center gap-2">
-            <RefreshCw className="w-7 h-7 animate-spin text-blue-600" />
-            <span>Fetching live portfolio from backend...</span>
+          <div className="py-24 text-center text-xs text-slate-500 flex flex-col items-center gap-2" role="status">
+            <RefreshCw className="w-7 h-7 animate-spin text-blue-600" aria-hidden="true" />
+            <span>Loading our work...</span>
+          </div>
+        ) : loadError ? (
+          <div className="py-20 text-center text-slate-500 bg-white rounded-3xl border border-slate-200 mt-10 p-8 space-y-3" role="alert">
+            <FolderGit2 className="w-10 h-10 mx-auto text-slate-300" aria-hidden="true" />
+            <h3 className="text-base font-bold text-slate-700">We could not load our projects right now</h3>
+            <p className="text-xs">Please check your connection and try again in a minute.</p>
+            <button
+              type="button"
+              onClick={() => setReloadKey((key) => key + 1)}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Try again</span>
+            </button>
           </div>
         ) : projects.length === 0 ? (
-          <div className="py-20 text-center text-slate-400 bg-white rounded-3xl border border-slate-200 mt-10 p-8 space-y-2">
-            <FolderGit2 className="w-10 h-10 mx-auto text-slate-300" />
-            <h3 className="text-base font-bold text-slate-700">No published projects in this category</h3>
-            <p className="text-xs">Check back soon or select another category filter.</p>
+          <div className="py-20 text-center text-slate-500 bg-white rounded-3xl border border-slate-200 mt-10 p-8 space-y-2">
+            <FolderGit2 className="w-10 h-10 mx-auto text-slate-300" aria-hidden="true" />
+            {activeFilter === 'All' ? (
+              <>
+                <h3 className="text-base font-bold text-slate-700">No case studies published yet</h3>
+                <p className="text-xs">Tell us about your project and we will share relevant work with you.</p>
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('contact')}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm"
+                  >
+                    <span>Discuss Your Project</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="text-base font-bold text-slate-700">No published projects in this category</h3>
+                <p className="text-xs">Check back soon or select another category filter.</p>
+              </>
+            )}
           </div>
         ) : (
           <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
             {projects.map((study) => (
               <div
                 key={study._id}
+                role="button"
+                tabIndex={0}
                 onClick={() => setSelectedCaseStudy(study)}
+                onKeyDown={(event) => openCaseStudyWithKeyboard(event, study)}
                 className="work-card group bg-white rounded-2xl p-6 border border-slate-200/90 shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer flex flex-col justify-between hover:-translate-y-1.5 text-left"
               >
                 <div>
@@ -241,7 +306,9 @@ export default function Work({ setActivePage }) {
                   </h3>
 
                   {/* Client & Description */}
-                  <p className="text-xs text-slate-500 font-medium mb-2">Client: {study.clientName}</p>
+                  {study.clientName && (
+                    <p className="text-xs text-slate-500 font-medium mb-2">Client: {study.clientName}</p>
+                  )}
                   <p className="text-xs text-slate-600 leading-relaxed line-clamp-3 mb-4">
                     {study.description}
                   </p>
@@ -268,15 +335,7 @@ export default function Work({ setActivePage }) {
 
       {/* ================= CASE STUDY DETAIL MODAL ================= */}
       {selectedCaseStudy && (
-        <div className="tilt-exempt-modal fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn text-left">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative max-h-[90vh] overflow-y-auto">
-            <button
-              onClick={() => setSelectedCaseStudy(null)}
-              className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
+        <Modal onClose={() => setSelectedCaseStudy(null)} label={`Case study: ${selectedCaseStudy.title}`}>
             <div className="flex flex-wrap gap-2 mb-3">
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700">
                 {selectedCaseStudy.category}
@@ -288,11 +347,16 @@ export default function Work({ setActivePage }) {
               ))}
             </div>
 
-            <h3 className="text-2xl font-extrabold text-slate-900 mb-1">
+            <h3 className="text-2xl font-extrabold text-slate-900 mb-1 pr-10">
               {selectedCaseStudy.title}
             </h3>
             <p className="text-xs text-slate-500 mb-6">
-              Client: <b>{selectedCaseStudy.clientName}</b> • Published on Tattva Tech Portfolio
+              {selectedCaseStudy.clientName && (
+                <>
+                  Client: <b>{selectedCaseStudy.clientName}</b> •{' '}
+                </>
+              )}
+              Published on Tattva Tech Portfolio
             </p>
 
             <div className="mb-6 rounded-xl overflow-hidden border border-slate-200">
@@ -311,12 +375,12 @@ export default function Work({ setActivePage }) {
               </div>
             )}
 
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
-              {selectedCaseStudy.projectUrl ? (
+            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              {safeUrl(selectedCaseStudy.projectUrl) ? (
                 <a
-                  href={selectedCaseStudy.projectUrl}
+                  href={safeUrl(selectedCaseStudy.projectUrl)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -343,8 +407,7 @@ export default function Work({ setActivePage }) {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

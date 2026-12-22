@@ -2,9 +2,10 @@ import React from 'react';
 import { ArrowRight, Mail, Phone, MapPin, Twitter, Linkedin, Github, Globe, Heart, Instagram, Building2 } from 'lucide-react';
 
 export default function Footer({ setActivePage }) {
+  // navigateToSection (App.jsx) does the scrolling. This used to call window.scrollTo(0)
+  // right after it, which cancelled the scroll and sent every footer link to the top of the page.
   const handleNav = (page) => {
     setActivePage(page);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -14,14 +15,18 @@ export default function Footer({ setActivePage }) {
           
           {/* Brand Info (Span 2 cols) */}
           <div className="lg:col-span-2 space-y-5">
-            <div
+            <button
+              type="button"
               onClick={() => handleNav('home')}
-              className="flex items-center gap-3 cursor-pointer group inline-flex"
+              aria-label="Tattva Tech, Ideas into Impact: go to home"
+              className="items-center gap-3 cursor-pointer group inline-flex text-left"
             >
               <div className="w-9 h-9 relative flex items-center justify-center">
                 <img
                   src="/t-logo.png"
-                  alt="Tattvaa Tech Logo"
+                  alt=""
+                  width="36"
+                  height="36"
                   className="w-9 h-9 object-contain drop-shadow-sm group-hover:scale-105 transition-transform duration-300"
                 />
               </div>
@@ -33,7 +38,7 @@ export default function Footer({ setActivePage }) {
                   IDEAS INTO IMPACT
                 </span>
               </div>
-            </div>
+            </button>
 
             <p className="text-slate-400 text-sm leading-relaxed max-w-sm">
               Tattva Tech builds modern software, AI solutions and SaaS products that help ambitious businesses grow, automate and scale.
@@ -43,7 +48,7 @@ export default function Footer({ setActivePage }) {
               <a
                 href="https://www.linkedin.com/company/tattvaa-tech/"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-9 h-9 rounded-full bg-slate-800 hover:bg-[#0077b5] text-slate-400 hover:text-white flex items-center justify-center transition-all duration-200 shadow-sm"
                 aria-label="LinkedIn"
                 title="LinkedIn"
@@ -53,7 +58,7 @@ export default function Footer({ setActivePage }) {
               <a
                 href="https://www.instagram.com/p/De_tXnDNWst/?mdxt=aHB0d2lqeDc0YjNk"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-9 h-9 rounded-full bg-slate-800 hover:bg-gradient-to-tr hover:from-amber-500 hover:via-pink-500 hover:to-purple-600 text-slate-400 hover:text-white flex items-center justify-center transition-all duration-200 shadow-sm"
                 aria-label="Instagram"
                 title="Instagram"
@@ -63,7 +68,7 @@ export default function Footer({ setActivePage }) {
               {/* <a
                 href="https://twitter.com"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-9 h-9 rounded-full bg-slate-800 hover:bg-blue-600 text-slate-400 hover:text-white flex items-center justify-center transition-all duration-200"
                 aria-label="Twitter"
                 title="Twitter"
@@ -73,7 +78,7 @@ export default function Footer({ setActivePage }) {
               {/* <a
                 href="https://github.com"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-9 h-9 rounded-full bg-slate-800 hover:bg-blue-600 text-slate-400 hover:text-white flex items-center justify-center transition-all duration-200"
                 aria-label="GitHub"
                 title="GitHub"
@@ -83,7 +88,7 @@ export default function Footer({ setActivePage }) {
               <a
                 href="https://tattvatechsolutions.in/"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-9 h-9 rounded-full bg-slate-800 hover:bg-blue-600 text-slate-400 hover:text-white flex items-center justify-center transition-all duration-200"
                 aria-label="Website"
                 title="Website"
@@ -250,9 +255,10 @@ export default function Footer({ setActivePage }) {
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <p>© {new Date().getFullYear()} Tattva Tech. All rights reserved.</p>
           <div className="flex items-center gap-6">
-            <span className="hover:text-slate-400 cursor-pointer">Privacy Policy</span>
-            <span className="hover:text-slate-400 cursor-pointer">Terms of Service</span>
-            <span className="hover:text-slate-400 cursor-pointer">Security</span>
+            {/* Plain text on purpose: these pages do not exist yet, so they must not look clickable. */}
+            <span>Privacy Policy</span>
+            <span>Terms of Service</span>
+            <span>Security</span>
           </div>
         </div>
       </div>

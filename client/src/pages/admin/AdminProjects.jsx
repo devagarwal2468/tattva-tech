@@ -22,6 +22,7 @@ import {
   togglePublishProject,
   deleteProject,
 } from '../../services/api';
+import { useAdminToast, AdminToast, AdminLoadError, imageFileProblem } from '../../components/admin/AdminFeedback';
 
 export default function AdminProjects({ token }) {
   const [projects, setProjects] = useState([]);
@@ -34,7 +35,8 @@ export default function AdminProjects({ token }) {
   const [editingProject, setEditingProject] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [notification, setNotification] = useState(null);
+  const { toast, notify, notifyError, dismissToast } = useAdminToast();
+  const [loadError, setLoadError] = useState(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -50,6 +52,7 @@ export default function AdminProjects({ token }) {
   });
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [coverImagePreview, setCoverImagePreview] = useState('');
+  const [removeCoverImage, setRemoveCoverImage] = useState(false);
 
   const categories = ['All', 'Web Apps', 'Mobile Apps', 'SaaS Products', 'AI Solutions'];
 
@@ -61,8 +64,9 @@ export default function AdminProjects({ token }) {
         token
       );
       setProjects(data);
+      setLoadError(null);
     } catch (err) {
-      console.error('Failed to load projects:', err);
+      setLoadError(err.message || 'Could not load this list. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -79,14 +83,16 @@ export default function AdminProjects({ token }) {
       clientName: '',
       category: 'Web Apps',
       description: '',
-      technologies: 'React, Node.js, Tailwind CSS',
+      // Empty on purpose: pre-filled technologies / impact text could be published by mistake.
+      technologies: '',
       projectUrl: '',
-      impactMetric: 'High Impact',
+      impactMetric: '',
       previewType: 'crm_dark',
       isPublished: true,
     });
     setCoverImageFile(null);
     setCoverImagePreview('');
+    setRemoveCoverImage(false);
     setIsModalOpen(true);
   };
 
@@ -101,21 +107,37 @@ export default function AdminProjects({ token }) {
         ? project.technologies.join(', ')
         : project.technologies,
       projectUrl: project.projectUrl || '',
-      impactMetric: project.impactMetric || 'High Impact',
+      impactMetric: project.impactMetric || '',
       previewType: project.previewType || 'crm_dark',
       isPublished: project.isPublished,
     });
     setCoverImageFile(null);
     setCoverImagePreview(project.coverImage || '');
+    setRemoveCoverImage(false);
     setIsModalOpen(true);
   };
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      setCoverImageFile(file);
-      setCoverImagePreview(URL.createObjectURL(file));
+    e.target.value = ''; // so the same file can be chosen again after an error or removal
+    if (!file) return;
+    const problem = imageFileProblem(file);
+    if (problem) {
+      notifyError(problem);
+      return;
     }
+    setCoverImageFile(file);
+    setCoverImagePreview(URL.createObjectURL(file));
+    setRemoveCoverImage(false);
+    setFormData((prev) => ({ ...prev, previewType: 'custom_image' }));
+  };
+
+  // Removes a newly chosen file, or marks the saved image for removal on save.
+  const handleImageRemove = () => {
+    setCoverImageFile(null);
+    setCoverImagePreview('');
+    setRemoveCoverImage(Boolean(editingProject?.coverImage));
+    setFormData((prev) => (prev.previewType === 'custom_image' ? { ...prev, previewType: 'crm_dark' } : prev));
   };
 
   const handleSubmit = async (e) => {
@@ -136,21 +158,22 @@ export default function AdminProjects({ token }) {
 
       if (coverImageFile) {
         data.append('coverImage', coverImageFile);
+      } else if (removeCoverImage) {
+        data.append('removeCoverImage', 'true');
       }
 
       if (editingProject) {
         await updateProject(editingProject._id, data, token);
-        setNotification('Project updated successfully.');
+        notify('Project updated successfully.');
       } else {
         await createProject(data, token);
-        setNotification('New project added and saved in MongoDB.');
+        notify('New project added and saved in MongoDB.');
       }
 
       setIsModalOpen(false);
       loadProjects();
-      setTimeout(() => setNotification(null), 3000);
     } catch (err) {
-      alert(err.message || 'Operation failed');
+      notifyError(err.message || 'Operation failed');
     } finally {
       setSubmitting(false);
     }
@@ -158,14 +181,13 @@ export default function AdminProjects({ token }) {
 
   const handleTogglePublish = async (id) => {
     try {
-      await togglePublishProject(id, token);
+      const res = await togglePublishProject(id, token);
       setProjects((prev) =>
-        prev.map((p) => (p._id === id ? { ...p, isPublished: !p.isPublished } : p))
+        prev.map((p) => (p._id === id ? { ...p, isPublished: res.data.isPublished } : p))
       );
-      setNotification('Publication status toggled.');
-      setTimeout(() => setNotification(null), 2500);
+      notify(res.data.isPublished ? 'Project published on the website.' : 'Project hidden from the website.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
@@ -174,27 +196,37 @@ export default function AdminProjects({ token }) {
       await deleteProject(id, token);
       setProjects((prev) => prev.filter((p) => p._id !== id));
       setDeleteConfirmId(null);
-      setNotification('Project removed successfully.');
-      setTimeout(() => setNotification(null), 2500);
+      notify('Project removed successfully.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       
-      {/* Toast */}
-      {notification && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600" />
-          <span>{notification}</span>
-        </div>
-      )}
+      <AdminToast toast={toast} onDismiss={dismissToast} />
 
       {/* ================= ACTIONS & FILTERS BAR ================= */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
         
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            loadProjects();
+          }}
+          className="relative w-full md:w-64"
+        >
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+          <input
+            type="text"
+            placeholder="Search by title, client, description..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </form>
+
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
           {categories.map((cat) => (
             <button
@@ -213,7 +245,7 @@ export default function AdminProjects({ token }) {
 
         <button
           onClick={handleOpenAdd}
-          className="w-full md:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition-all"
+          className="w-full md:w-auto shrink-0 whitespace-nowrap flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition-all"
         >
           <Plus className="w-4 h-4" />
           <span>Add Completed Project</span>
@@ -227,10 +259,14 @@ export default function AdminProjects({ token }) {
           <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
           <span>Loading project portfolio from MongoDB...</span>
         </div>
-      ) : projects.length === 0 ? (
+      ) : loadError ? (
+          <AdminLoadError message={loadError} onRetry={loadProjects} />
+        ) : projects.length === 0 ? (
         <div className="bg-white rounded-2xl p-16 text-center border border-slate-200 text-slate-400 space-y-2">
           <FolderGit2 className="w-10 h-10 mx-auto text-slate-300" />
-          <div className="text-sm font-semibold text-slate-700">No projects found in this category</div>
+          <div className="text-sm font-semibold text-slate-700">
+            {categoryFilter === 'All' && !searchQuery.trim() ? 'No projects added yet' : 'No projects match this search or category'}
+          </div>
           <button
             onClick={handleOpenAdd}
             className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg mt-2 inline-flex items-center gap-1.5"
@@ -453,17 +489,30 @@ export default function AdminProjects({ token }) {
                 <div className="flex items-center gap-4">
                   <label className="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 transition-colors text-slate-700">
                     <Upload className="w-4 h-4 text-blue-600" />
-                    <span>Upload Image (PNG, JPG, WebP)</span>
+                    <span>Upload Image (JPG, PNG, WebP, GIF · max 4 MB)</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       onChange={handleFileChange}
                       className="hidden"
                     />
                   </label>
                   {coverImagePreview && (
-                    <div className="w-16 h-12 rounded-lg border border-slate-200 overflow-hidden">
-                      <img src={coverImagePreview} alt="Preview" className="w-full h-full object-cover" />
+                    <div className="relative">
+                      <img
+                        src={coverImagePreview}
+                        alt="Preview"
+                        className="w-16 h-12 object-cover rounded-lg border border-slate-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleImageRemove}
+                        aria-label="Remove image"
+                        title="Remove image"
+                        className="absolute -top-1 -right-1 bg-rose-500 text-white rounded-full p-0.5"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </div>
                   )}
                 </div>

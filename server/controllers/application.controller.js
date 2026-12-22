@@ -1,11 +1,11 @@
 import mongoose from 'mongoose';
 import Application from '../models/Application.js';
-import Job from '../models/Job.js';
+import Job, { isPastDeadline } from '../models/Job.js';
 import {
   sendApplicationNotificationToHR,
   sendApplicationConfirmationToCandidate,
 } from '../utils/emailService.js';
-import { cloudinary, extractPublicId, isCloudinaryUrl, destroyCloudinaryAsset } from '../utils/fileUpload.js';
+import { cloudinary, extractPublicId, isCloudinaryUrl, destroyCloudinaryAsset, readTestUpload, IS_TEST } from '../utils/fileUpload.js';
 import { str, text, isValidEmail, isValidPhone, safeHttpUrl, searchRegex } from '../utils/security.js';
 
 export const APPLICATION_STATUSES = ['New', 'Reviewing', 'Shortlisted', 'Interview Scheduled', 'Rejected', 'Hired'];
@@ -40,9 +40,7 @@ export const submitApplication = async (req, res, next) => {
     // The job title comes from the database, not from the form, and the job must be open.
     if (!mongoose.isValidObjectId(jobIdRaw)) return reject(400, 'Please choose a job opening to apply for.');
     const job = await Job.findById(jobIdRaw);
-    // A deadline is a date: applications are accepted until the end of that day (IST).
-    const deadlinePassed = job?.deadline && Date.now() > new Date(job.deadline).getTime() + 24 * 60 * 60 * 1000 - 5.5 * 60 * 60 * 1000;
-    if (!job || job.status !== 'Published' || deadlinePassed) {
+    if (!job || job.status !== 'Published' || isPastDeadline(job)) {
       return reject(400, 'This position is no longer accepting applications.');
     }
 
@@ -74,7 +72,10 @@ export const submitApplication = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Your application has been submitted successfully! We have sent you a confirmation email.',
+      message:
+        process.env.SMTP_USER && process.env.SMTP_PASS
+          ? 'Your application has been submitted successfully! We have sent you a confirmation email.'
+          : 'Your application has been submitted successfully! Our team will contact you if there is a match.',
       data: { id: application._id, jobTitle: application.jobTitle, createdAt: application.createdAt },
     });
   } catch (error) {
@@ -147,6 +148,31 @@ export const deleteApplication = async (req, res, next) => {
   }
 };
 
+// Reads the resume bytes from storage. Returns null when storage cannot be reached or has no
+// such file (the caller answers 502) — a network failure must not become a vague 500.
+const fetchResumeBytes = async (resumeUrl) => {
+  // Automated tests have no Cloudinary account: uploads are kept in memory (see fileUpload.js).
+  if (IS_TEST) return readTestUpload(resumeUrl);
+
+  const tryFetch = async (url) => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let signedUrl = null;
+  try {
+    const publicId = extractPublicId(resumeUrl);
+    if (publicId) signedUrl = cloudinary.utils.private_download_url(publicId, '', { resource_type: 'raw', type: 'upload' });
+  } catch {
+    signedUrl = null; // e.g. Cloudinary keys missing: fall back to the stored URL
+  }
+  return (signedUrl && (await tryFetch(signedUrl))) || (await tryFetch(resumeUrl));
+};
+
 // @desc    Download applicant resume file (admin only, streamed through the API)
 // @route   GET /api/applications/:id/resume
 // @access  Private (Admin)
@@ -160,19 +186,13 @@ export const downloadResume = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'No downloadable resume on file for this applicant.' });
     }
 
-    const publicId = extractPublicId(application.resumeUrl);
-    const signedUrl = publicId
-      ? cloudinary.utils.private_download_url(publicId, '', { resource_type: 'raw', type: 'upload' })
-      : null;
-
-    let fileResponse = signedUrl ? await fetch(signedUrl) : null;
-    if (!fileResponse || !fileResponse.ok) fileResponse = await fetch(application.resumeUrl);
-    if (!fileResponse.ok) {
-      return res.status(502).json({ success: false, message: 'Could not retrieve the resume from cloud storage.' });
+    const fileBuffer = await fetchResumeBytes(application.resumeUrl);
+    if (!fileBuffer) {
+      return res.status(502).json({ success: false, message: 'Could not retrieve the resume from cloud storage. Please try again.' });
     }
 
     const ext = (new URL(application.resumeUrl).pathname.match(/\.(pdf|docx?)$/i) || ['.pdf'])[0].toLowerCase();
-    const safeName = `${application.applicantName.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 60) || 'applicant'}_resume${ext}`;
+    const safeName = `${application.applicantName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'applicant'}_resume${ext}`;
     const contentType =
       ext === '.pdf'
         ? 'application/pdf'
@@ -183,7 +203,7 @@ export const downloadResume = async (req, res, next) => {
     res.setHeader('Content-Type', contentType);
     res.attachment(safeName);
     res.setHeader('Cache-Control', 'no-store');
-    return res.send(Buffer.from(await fileResponse.arrayBuffer()));
+    return res.send(fileBuffer);
   } catch (error) {
     next(error);
   }

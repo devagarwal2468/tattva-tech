@@ -14,9 +14,19 @@ const apiFetch = async (url, options = {}) => {
   }
   const sentToken = Boolean(options.headers && (options.headers.Authorization || options.headers.authorization));
   if (res.status === 401 && sentToken && typeof window !== 'undefined') {
+    sessionExpiredNotice = true;
     window.dispatchEvent(new CustomEvent('tattva:session-expired'));
   }
   return res;
+};
+
+// Set when an admin request was refused (expired token / password changed elsewhere). The login
+// dialog reads it once, so the admin is told why they are being asked to sign in again.
+let sessionExpiredNotice = false;
+export const takeSessionExpiredNotice = () => {
+  const value = sessionExpiredNotice;
+  sessionExpiredNotice = false;
+  return value;
 };
 
 // Reads a JSON body; if the server answered with HTML (e.g. API not deployed / wrong URL)

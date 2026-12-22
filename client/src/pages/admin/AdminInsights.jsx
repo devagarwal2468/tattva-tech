@@ -27,6 +27,7 @@ import {
   togglePublishInsight,
   deleteInsight,
 } from '../../services/api';
+import { useAdminToast, AdminToast, AdminLoadError, imageFileProblem } from '../../components/admin/AdminFeedback';
 
 export default function AdminInsights({ token }) {
   const [insights, setInsights] = useState([]);
@@ -40,7 +41,8 @@ export default function AdminInsights({ token }) {
   const [editingInsight, setEditingInsight] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const [notification, setNotification] = useState(null);
+  const { toast, notify, notifyError, dismissToast } = useAdminToast();
+  const [loadError, setLoadError] = useState(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -58,6 +60,7 @@ export default function AdminInsights({ token }) {
   });
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [coverImagePreview, setCoverImagePreview] = useState('');
+  const [removeCoverImage, setRemoveCoverImage] = useState(false);
 
   const tags = ['All', 'AI & Automation', 'SaaS', 'Web Development', 'Case Study', 'Cloud'];
 
@@ -73,8 +76,9 @@ export default function AdminInsights({ token }) {
       setLoading(true);
       const data = await fetchAdminInsights({ tag: tagFilter, search: searchQuery }, token);
       setInsights(data);
+      setLoadError(null);
     } catch (err) {
-      console.error('Failed to load insights:', err);
+      setLoadError(err.message || 'Could not load this list. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -89,7 +93,7 @@ export default function AdminInsights({ token }) {
     setFormData({
       title: '',
       tag: 'AI & Automation',
-      author: 'Aarav Mehta, Head of AI',
+      author: 'Tattvaa Tech Team',
       readTime: '5 min read',
       date: new Date().toLocaleDateString('en-US', {
         month: 'short',
@@ -105,6 +109,7 @@ export default function AdminInsights({ token }) {
     });
     setCoverImageFile(null);
     setCoverImagePreview('');
+    setRemoveCoverImage(false);
     setIsModalOpen(true);
   };
 
@@ -125,22 +130,37 @@ export default function AdminInsights({ token }) {
     });
     setCoverImageFile(null);
     setCoverImagePreview(item.coverImage || '');
+    setRemoveCoverImage(false);
     setIsModalOpen(true);
   };
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      setCoverImageFile(file);
-      setCoverImagePreview(URL.createObjectURL(file));
-      setFormData((prev) => ({ ...prev, previewVisual: 'custom_image' }));
+    e.target.value = ''; // so the same file can be chosen again after an error or removal
+    if (!file) return;
+    const problem = imageFileProblem(file);
+    if (problem) {
+      notifyError(problem);
+      return;
     }
+    setCoverImageFile(file);
+    setCoverImagePreview(URL.createObjectURL(file));
+    setRemoveCoverImage(false);
+    setFormData((prev) => ({ ...prev, previewVisual: 'custom_image' }));
+  };
+
+  // Removes a newly chosen file, or marks the saved image for removal on save.
+  const handleImageRemove = () => {
+    setCoverImageFile(null);
+    setCoverImagePreview('');
+    setRemoveCoverImage(Boolean(editingInsight?.coverImage));
+    setFormData((prev) => (prev.previewVisual === 'custom_image' ? { ...prev, previewVisual: 'robot' } : prev));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.title.trim() || !formData.summary.trim() || !formData.content.trim()) {
-      alert('Please fill out the title, summary, and article content.');
+      notifyError('Please fill out the title, summary, and article content.');
       return;
     }
 
@@ -161,21 +181,22 @@ export default function AdminInsights({ token }) {
 
       if (coverImageFile) {
         data.append('coverImage', coverImageFile);
+      } else if (removeCoverImage) {
+        data.append('removeCoverImage', 'true');
       }
 
       if (editingInsight) {
         await updateInsight(editingInsight._id, data, token);
-        setNotification('Insight / Case Study updated.');
+        notify('Insight / Case Study updated.');
       } else {
         await createInsight(data, token);
-        setNotification('New Case Study / Insight published.');
+        notify('New Case Study / Insight published.');
       }
 
       setIsModalOpen(false);
       loadInsights();
-      setTimeout(() => setNotification(null), 3000);
     } catch (err) {
-      alert(err.message || 'Operation failed');
+      notifyError(err.message || 'Operation failed');
     } finally {
       setSubmitting(false);
     }
@@ -187,10 +208,9 @@ export default function AdminInsights({ token }) {
       setInsights((prev) =>
         prev.map((i) => (i._id === id ? { ...i, isPublished: res.data.isPublished } : i))
       );
-      setNotification(`Publication status toggled.`);
-      setTimeout(() => setNotification(null), 3000);
+      notify(res.data.isPublished ? 'Article published on the website.' : 'Article hidden from the website.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
@@ -199,22 +219,15 @@ export default function AdminInsights({ token }) {
       await deleteInsight(id, token);
       setInsights((prev) => prev.filter((i) => i._id !== id));
       setDeleteConfirmId(null);
-      setNotification('Case study / Insight deleted.');
-      setTimeout(() => setNotification(null), 3000);
+      notify('Case study / Insight deleted.');
     } catch (err) {
-      alert(err.message);
+      notifyError(err.message);
     }
   };
 
   return (
     <div className="space-y-6 text-left animate-fadeIn">
-      {/* Toast Notification */}
-      {notification && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600" />
-          <span>{notification}</span>
-        </div>
-      )}
+      <AdminToast toast={toast} onDismiss={dismissToast} />
 
       {/* Header Bar */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -276,6 +289,8 @@ export default function AdminInsights({ token }) {
             <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
             <span>Loading articles & case studies from MongoDB...</span>
           </div>
+        ) : loadError ? (
+          <AdminLoadError message={loadError} onRetry={loadInsights} />
         ) : insights.length === 0 ? (
           <div className="py-20 text-center text-slate-400 space-y-1">
             <BookOpen className="w-10 h-10 mx-auto text-slate-300" />
@@ -433,7 +448,7 @@ export default function AdminInsights({ token }) {
                     type="text"
                     value={formData.author}
                     onChange={(e) => setFormData({ ...formData, author: e.target.value })}
-                    placeholder="e.g. Priya Sharma, Product Architect"
+                    placeholder="e.g. Author name, role"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -490,7 +505,7 @@ export default function AdminInsights({ token }) {
                     <span>Upload Article Graphic</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
                       onChange={handleImageChange}
                       className="hidden"
                     />
@@ -504,10 +519,9 @@ export default function AdminInsights({ token }) {
                       />
                       <button
                         type="button"
-                        onClick={() => {
-                          setCoverImageFile(null);
-                          setCoverImagePreview('');
-                        }}
+                        onClick={handleImageRemove}
+                        aria-label="Remove image"
+                        title="Remove image"
                         className="absolute -top-1 -right-1 bg-rose-500 text-white rounded-full p-0.5"
                       >
                         <X className="w-3 h-3" />

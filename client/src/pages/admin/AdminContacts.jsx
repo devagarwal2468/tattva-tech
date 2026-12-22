@@ -13,6 +13,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { fetchContactsAdmin, updateContactStatus, deleteContactEnquiry } from '../../services/api';
+import { useAdminToast, AdminToast, AdminLoadError } from '../../components/admin/AdminFeedback';
 
 export default function AdminContacts({ token }) {
   const [contacts, setContacts] = useState([]);
@@ -22,7 +23,10 @@ export default function AdminContacts({ token }) {
   const [selectedEnquiry, setSelectedEnquiry] = useState(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [notification, setNotification] = useState(null);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
+  const { toast, notify, notifyError, dismissToast } = useAdminToast();
+  const [loadError, setLoadError] = useState(null);
 
   const statuses = ['All', 'New', 'Contacted', 'In Discussion', 'Converted', 'Closed'];
 
@@ -31,8 +35,9 @@ export default function AdminContacts({ token }) {
       setLoading(true);
       const res = await fetchContactsAdmin({ status: statusFilter, search: searchQuery }, token);
       setContacts(res.data || []);
+      setLoadError(null);
     } catch (err) {
-      console.error('Failed to load enquiries:', err);
+      setLoadError(err.message || 'Could not load this list. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -54,15 +59,35 @@ export default function AdminContacts({ token }) {
       setContacts((prev) =>
         prev.map((c) => (c._id === id ? { ...c, status: newStatus } : c))
       );
-      if (selectedEnquiry && selectedEnquiry._id === id) {
-        setSelectedEnquiry({ ...selectedEnquiry, status: newStatus });
-      }
-      setNotification(`Enquiry marked as "${newStatus}"`);
-      setTimeout(() => setNotification(null), 3000);
+      setSelectedEnquiry((prev) => (prev && prev._id === id ? { ...prev, status: newStatus } : prev));
+      notify(`Enquiry marked as "${newStatus}"`);
     } catch (err) {
-      alert(err.message || 'Status update failed');
+      notifyError(err.message || 'Status update failed');
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const openEnquiry = (item) => {
+    setSelectedEnquiry(item);
+    setNotesDraft(item.notes || '');
+  };
+
+  const handleSaveNotes = async () => {
+    if (!selectedEnquiry) return;
+    const id = selectedEnquiry._id;
+    try {
+      setSavingNotes(true);
+      const res = await updateContactStatus(id, { notes: notesDraft }, token);
+      const saved = res.data?.notes ?? notesDraft.trim();
+      setContacts((prev) => prev.map((c) => (c._id === id ? { ...c, notes: saved } : c)));
+      setSelectedEnquiry((prev) => (prev && prev._id === id ? { ...prev, notes: saved } : prev));
+      setNotesDraft(saved);
+      notify('Notes saved.');
+    } catch (err) {
+      notifyError(err.message || 'Could not save notes');
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -75,10 +100,9 @@ export default function AdminContacts({ token }) {
         setSelectedEnquiry(null);
       }
       setDeleteConfirmId(null);
-      setNotification('Enquiry deleted successfully.');
-      setTimeout(() => setNotification(null), 3000);
+      notify('Enquiry deleted successfully.');
     } catch (err) {
-      alert(err.message || 'Failed to delete enquiry');
+      notifyError(err.message || 'Failed to delete enquiry');
     } finally {
       setActionLoading(false);
     }
@@ -104,13 +128,7 @@ export default function AdminContacts({ token }) {
   return (
     <div className="space-y-6 text-left animate-fadeIn">
       
-      {/* Toast Notification */}
-      {notification && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600" />
-          <span>{notification}</span>
-        </div>
-      )}
+      <AdminToast toast={toast} onDismiss={dismissToast} />
 
       {/* ================= SEARCH & FILTER HEADER ================= */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -160,11 +178,19 @@ export default function AdminContacts({ token }) {
             <RefreshCw className="w-6 h-6 animate-spin text-blue-600" />
             <span>Loading enquiries...</span>
           </div>
+        ) : loadError ? (
+          <AdminLoadError message={loadError} onRetry={loadContacts} />
         ) : contacts.length === 0 ? (
           <div className="py-20 text-center text-slate-400 space-y-1">
             <Mail className="w-10 h-10 mx-auto text-slate-300" />
-            <div className="text-sm font-semibold text-slate-600">No client enquiries found</div>
-            <p className="text-xs">Adjust your search or filter criteria.</p>
+            <div className="text-sm font-semibold text-slate-600">
+              {statusFilter === 'All' && !searchQuery.trim() ? 'No client enquiries yet' : 'No client enquiries found'}
+            </div>
+            <p className="text-xs">
+              {statusFilter === 'All' && !searchQuery.trim()
+                ? 'Messages sent from the website contact form will appear here.'
+                : 'Adjust your search or filter criteria.'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -227,7 +253,7 @@ export default function AdminContacts({ token }) {
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => setSelectedEnquiry(item)}
+                          onClick={() => openEnquiry(item)}
                           className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 transition-colors"
                           title="View Details"
                         >
@@ -253,10 +279,11 @@ export default function AdminContacts({ token }) {
       {/* ================= ENQUIRY DETAIL MODAL ================= */}
       {selectedEnquiry && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative animate-scaleUp">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative animate-scaleUp max-h-[90vh] overflow-y-auto">
             
             <button
               onClick={() => setSelectedEnquiry(null)}
+              aria-label="Close enquiry details"
               className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100"
             >
               <X className="w-5 h-5" />
@@ -265,14 +292,14 @@ export default function AdminContacts({ token }) {
             <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600">
               Client Enquiry Details
             </span>
-            <h3 className="text-xl font-black text-slate-900 mt-1 mb-4">
+            <h3 className="text-xl font-black text-slate-900 mt-1 mb-4 pr-8 break-words">
               {selectedEnquiry.name}
             </h3>
 
             <div className="space-y-3 p-4 bg-slate-50 rounded-2xl border border-slate-100 text-xs mb-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className="text-slate-500">Email:</span>
-                <a href={`mailto:${selectedEnquiry.email}`} className="font-bold text-blue-600 hover:underline">
+                <a href={`mailto:${selectedEnquiry.email}`} className="font-bold text-blue-600 hover:underline break-all text-right">
                   {selectedEnquiry.email}
                 </a>
               </div>
@@ -302,12 +329,37 @@ export default function AdminContacts({ token }) {
 
             <div className="space-y-1 mb-6">
               <span className="text-xs font-bold text-slate-700">Project Requirements:</span>
-              <div className="p-3.5 bg-white rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+              <div className="p-3.5 bg-white rounded-xl border border-slate-200 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
                 {selectedEnquiry.message}
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+            <div className="space-y-1.5 mb-6">
+              <label htmlFor="enquiry-notes" className="text-xs font-bold text-slate-700">
+                Internal Notes (only visible to admins):
+              </label>
+              <textarea
+                id="enquiry-notes"
+                rows="3"
+                maxLength={5000}
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                placeholder="e.g. Called on Monday, sent proposal..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              ></textarea>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSaveNotes}
+                  disabled={savingNotes || notesDraft.trim() === (selectedEnquiry.notes || '')}
+                  className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingNotes ? 'Saving...' : 'Save Notes'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
               <button
                 onClick={() => setDeleteConfirmId(selectedEnquiry._id)}
                 className="text-xs text-rose-600 hover:underline font-semibold flex items-center gap-1"
@@ -316,7 +368,7 @@ export default function AdminContacts({ token }) {
               </button>
               <div className="flex items-center gap-2">
                 <a
-                  href={`mailto:${selectedEnquiry.email}?subject=Regarding your enquiry with Tattvaa Tech`}
+                  href={`mailto:${selectedEnquiry.email}?subject=${encodeURIComponent('Regarding your enquiry with Tattvaa Tech')}`}
                   className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow hover:bg-blue-700 transition-colors flex items-center gap-1.5"
                 >
                   <Mail className="w-3.5 h-3.5" />
