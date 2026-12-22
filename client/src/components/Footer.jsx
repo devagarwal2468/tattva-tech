@@ -81,7 +81,7 @@ export default function Footer({ setActivePage }) {
                 <Github className="w-4 h-4" />
               </a> */}
               <a
-                href="https://tattvaa-tech-website-h8np.vercel.app/"
+                href="https://tattvatechsolutions.in/"
                 target="_blank"
                 rel="noreferrer"
                 className="w-9 h-9 rounded-full bg-slate-800 hover:bg-blue-600 text-slate-400 hover:text-white flex items-center justify-center transition-all duration-200"

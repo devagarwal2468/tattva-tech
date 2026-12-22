@@ -23,6 +23,7 @@ export default function AdminLayout({
   setActiveTab,
   adminUser,
   token,
+  onTokenChange,
   onLogout,
   onBackToPublicSite,
   children,
@@ -235,6 +236,7 @@ export default function AdminLayout({
         isOpen={changePasswordOpen}
         onClose={() => setChangePasswordOpen(false)}
         token={token}
+        onTokenChange={onTokenChange}
       />
     </div>
   );

@@ -2,29 +2,48 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '.env') });
-dotenv.config();
 
-import app from './app.js';
-import { connectDB } from './config/db.js';
+const { default: app } = await import('./app.js');
+const { connectDB } = await import('./config/db.js');
+const { checkEnv } = await import('./config/env.js');
 
-const PORT = process.env.PORT || 5000;
+const problems = checkEnv();
+problems.forEach((p) => console.error(`[Config] ${p}`));
 
-// Connect to MongoDB
-connectDB();
+// On Vercel the platform calls the exported app for each request; elsewhere
+// (local, Render, Railway, a VPS) we start a normal HTTP server.
+if (!process.env.VERCEL) {
+  if (problems.some((p) => p.startsWith('JWT_SECRET') || p.startsWith('MONGODB_URI'))) {
+    console.error('[Config] Refusing to start until the problems above are fixed.');
+    process.exit(1);
+  }
 
-const server = app.listen(PORT, () => {
-  console.log(`===============================================`);
-  console.log(`  Tattvaa Tech Server running in ${process.env.NODE_ENV || 'development'} mode`);
-  console.log(`  Server URL: http://localhost:${PORT}`);
-  console.log(`  Health Check: http://localhost:${PORT}/api/health`);
-  console.log(`  Contact API: http://localhost:${PORT}/api/contact`);
-  console.log(`===============================================`);
-});
+  const PORT = Number(process.env.PORT) || 5000;
+  connectDB().catch(() => {
+    /* logged in connectDB; each request retries */
+  });
 
-// Handle unhandled promise rejections
+  const server = app.listen(PORT, () => {
+    console.log(`Tattva Tech API listening on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+  });
+
+  const shutdown = (signal) => {
+    console.log(`${signal} received, closing server…`);
+    server.close(async () => {
+      const mongoose = (await import('mongoose')).default;
+      await mongoose.disconnect().catch(() => {});
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
 process.on('unhandledRejection', (err) => {
-  console.error(`Unhandled Rejection: ${err.message}`);
+  console.error('Unhandled rejection:', err);
 });
+
+export default app;

@@ -1,0 +1,12 @@
+{
+  "name": "tattva-tech-qa",
+  "private": true,
+  "type": "module",
+  "description": "Full-stack browser test: real API + in-memory MongoDB + production client build + Chrome.",
+  "scripts": {
+    "e2e": "node run-e2e.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "23.10.4"
+  }
+}

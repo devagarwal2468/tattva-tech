@@ -1,259 +1,134 @@
 import Project from '../models/Project.js';
-import mongoose from 'mongoose';
-import { cloudinary, extractPublicId } from '../utils/fileUpload.js';
+import { destroyCloudinaryAsset } from '../utils/fileUpload.js';
+import { str, bool, stringList, safeHttpUrl, searchRegex } from '../utils/security.js';
 
-// Initial projects from design reference for seed fallback
-const defaultProjects = [
-  {
-    title: 'AI-Powered CRM Platform',
-    clientName: 'Apex Enterprise Group',
-    category: 'SaaS Products',
-    description:
-      'A comprehensive intelligence platform that automates inbound qualification, predicts deal close probability, and delivers automated personalized sales outreach.',
-    technologies: ['SaaS', 'CRM', 'Web App', 'OpenAI', 'Python', 'React'],
-    projectUrl: 'https://crm.tattvatech.com',
-    previewType: 'crm_dark',
-    impactMetric: '+240% Lead Velocity',
-    isPublished: true,
-  },
-  {
-    title: 'E-commerce Mobile App',
-    clientName: 'Vogue & Style Marketplace',
-    category: 'Mobile Apps',
-    description:
-      'High-velocity retail application designed for next-generation mobile commerce with sub-second page transitions, one-click checkout, and AI personalized recommendations.',
-    technologies: ['Mobile App', 'E-commerce', 'React Native', 'Node.js', 'Stripe'],
-    projectUrl: 'https://vogue.tattvatech.com',
-    previewType: 'mobile_shop',
-    impactMetric: '1.2M Active Shoppers',
-    isPublished: true,
-  },
-  {
-    title: 'Analytics Dashboard',
-    clientName: 'CloudScale Telemetry',
-    category: 'Web Apps',
-    description:
-      'Enterprise data aggregation pipeline and visual dashboard processing 10 million events daily with sub-second query latency and anomaly detection.',
-    technologies: ['Web App', 'Data Analytics', 'TypeScript', 'ClickHouse', 'Next.js'],
-    projectUrl: 'https://analytics.tattvatech.com',
-    previewType: 'analytics_dark',
-    impactMetric: '10M+ Events / Day',
-    isPublished: true,
-  },
-  {
-    title: 'Autonomous Support Copilot',
-    clientName: 'FinServe Global',
-    category: 'AI Solutions',
-    description:
-      'Multi-agent customer support orchestrator handling L1 and L2 fintech customer tickets with automated KYC verification and banking guardrails.',
-    technologies: ['AI Solutions', 'LLMs', 'Vector DB', 'FastAPI', 'LangChain'],
-    projectUrl: 'https://copilot.tattvatech.com',
-    previewType: 'crm_dark',
-    impactMetric: '92% Instant Resolution',
-    isPublished: true,
-  },
-];
+const CATEGORIES = ['Web Apps', 'Mobile Apps', 'SaaS Products', 'AI Solutions'];
+const PREVIEW_TYPES = ['crm_dark', 'mobile_shop', 'analytics_dark', 'custom_image'];
 
-// Seed projects if empty
-const seedProjectsIfEmpty = async () => {
-  if (mongoose.connection.readyState === 1) {
-    const count = await Project.countDocuments();
-    if (count === 0) {
-      await Project.insertMany(defaultProjects);
-      console.log('[Database Seeded]: Initial portfolio projects inserted.');
-    }
-  }
+// Note: no demo projects are inserted any more. The old code auto-published four
+// sample case studies with invented client names and metrics when the collection was empty.
+
+const projectFields = (body = {}) => {
+  const out = {};
+  if (body.title !== undefined) out.title = str(body.title, 150);
+  if (body.clientName !== undefined) out.clientName = str(body.clientName, 120);
+  if (body.category !== undefined) out.category = str(body.category, 40);
+  if (body.description !== undefined) out.description = str(body.description, 5000);
+  if (body.technologies !== undefined) out.technologies = stringList(body.technologies, /,/);
+  if (body.projectUrl !== undefined) out.projectUrl = safeHttpUrl(body.projectUrl);
+  if (body.coverImage !== undefined && typeof body.coverImage === 'string') out.coverImage = safeHttpUrl(body.coverImage);
+  if (body.previewType !== undefined) out.previewType = str(body.previewType, 30);
+  if (body.impactMetric !== undefined) out.impactMetric = str(body.impactMetric, 80);
+  const published = bool(body.isPublished);
+  if (published !== undefined) out.isPublished = published;
+  return out;
 };
 
-// @desc    Get published projects for public /work page
-// @route   GET /api/projects
-// @access  Public
+const problem = (f) => {
+  if (f.projectUrl === null) return 'Project URL must start with http:// or https://';
+  if (f.coverImage === null) return 'Cover image URL must start with http:// or https://';
+  if (f.category !== undefined && !CATEGORIES.includes(f.category)) return `Category must be one of: ${CATEGORIES.join(', ')}.`;
+  if (f.previewType !== undefined && f.previewType !== '' && !PREVIEW_TYPES.includes(f.previewType)) return 'Invalid preview type.';
+  return null;
+};
+
+// @route   GET /api/projects   (public)
 export const getPublicProjects = async (req, res, next) => {
   try {
-    const { category } = req.query;
-    await seedProjectsIfEmpty();
-
+    const category = str(req.query.category, 40);
     const query = { isPublished: true };
-    if (category && category !== 'All') {
-      query.category = category;
-    }
-
+    if (category && category !== 'All' && CATEGORIES.includes(category)) query.category = category;
     const projects = await Project.find(query).sort({ createdAt: -1 });
-    return res.status(200).json({
-      success: true,
-      count: projects.length,
-      data: projects,
-    });
+    return res.status(200).json({ success: true, count: projects.length, data: projects });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Get all projects (published & unpublished) for Admin
-// @route   GET /api/projects/admin/all
-// @access  Private (Admin)
+// @route   GET /api/projects/admin/all   (admin)
 export const getAllProjectsAdmin = async (req, res, next) => {
   try {
-    const { category, search } = req.query;
-    await seedProjectsIfEmpty();
-
+    const category = str(req.query.category, 40);
     const query = {};
-    if (category && category !== 'All') {
-      query.category = category;
-    }
-    if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
-      query.$or = [{ title: regex }, { clientName: regex }, { description: regex }];
-    }
-
+    if (category && category !== 'All' && CATEGORIES.includes(category)) query.category = category;
+    const regex = searchRegex(req.query.search);
+    if (regex) query.$or = [{ title: regex }, { clientName: regex }, { description: regex }];
     const projects = await Project.find(query).sort({ createdAt: -1 });
-    return res.status(200).json({
-      success: true,
-      count: projects.length,
-      data: projects,
-    });
+    return res.status(200).json({ success: true, count: projects.length, data: projects });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Create new project
-// @route   POST /api/projects
-// @access  Private (Admin)
+// @route   POST /api/projects   (admin, optional coverImage file)
 export const createProject = async (req, res, next) => {
   try {
-    let {
-      title,
-      clientName,
-      category,
-      description,
-      technologies,
-      projectUrl,
-      previewType,
-      impactMetric,
-      isPublished,
-    } = req.body;
+    const f = projectFields(req.body);
+    if (req.file) f.coverImage = req.file.path;
 
-    if (!title || !clientName || !category || !description) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide title, client name, category, and description.',
-      });
+    if (!f.title || !f.clientName || !f.category || !f.description) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
+      return res.status(400).json({ success: false, message: 'Please provide title, client name, category, and description.' });
     }
-
-    // Parse technologies array if sent as string or array
-    let techArray = [];
-    if (Array.isArray(technologies)) {
-      techArray = technologies;
-    } else if (typeof technologies === 'string') {
-      try {
-        techArray = JSON.parse(technologies);
-      } catch (e) {
-        techArray = technologies.split(',').map((t) => t.trim()).filter(Boolean);
-      }
-    }
-
-    // Check if an image was uploaded via Multer → stored on Cloudinary
-    let coverImage = '';
-    if (req.file) {
-      coverImage = req.file.path; // Cloudinary secure URL
-    } else if (req.body.coverImage) {
-      coverImage = req.body.coverImage;
+    const bad = problem(f);
+    if (bad) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
+      return res.status(400).json({ success: false, message: bad });
     }
 
     const project = await Project.create({
-      title: title.trim(),
-      clientName: clientName.trim(),
-      category,
-      description: description.trim(),
-      technologies: techArray,
-      projectUrl: projectUrl ? projectUrl.trim() : '',
-      coverImage,
-      previewType: previewType || (coverImage ? 'custom_image' : 'crm_dark'),
-      impactMetric: impactMetric ? impactMetric.trim() : 'Realized Impact',
-      isPublished: isPublished === undefined ? true : isPublished === 'true' || isPublished === true,
+      ...f,
+      previewType: f.previewType || (f.coverImage ? 'custom_image' : 'crm_dark'),
+      isPublished: f.isPublished ?? true,
     });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Project created successfully.',
-      data: project,
-    });
+    return res.status(201).json({ success: true, message: 'Project created successfully.', data: project });
   } catch (error) {
+    if (req.file) await destroyCloudinaryAsset(req.file.path);
     next(error);
   }
 };
 
-// @desc    Update project
-// @route   PUT /api/projects/:id
-// @access  Private (Admin)
+// @route   PUT /api/projects/:id   (admin, optional coverImage file)
 export const updateProject = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const project = await Project.findById(id);
+    const project = await Project.findById(req.params.id);
     if (!project) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
       return res.status(404).json({ success: false, message: 'Project not found.' });
     }
 
-    let updateData = { ...req.body };
+    const f = projectFields(req.body);
+    const bad = problem(f) || (['title', 'clientName', 'description'].some((k) => f[k] === '') ? 'Title, client name and description cannot be empty.' : null);
+    if (bad) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
+      return res.status(400).json({ success: false, message: bad });
+    }
 
+    const oldImage = project.coverImage;
     if (req.file) {
-      // Remove previous image from Cloudinary if applicable
-      if (project.coverImage && project.coverImage.includes('cloudinary.com')) {
-        const publicId = extractPublicId(project.coverImage);
-        if (publicId) {
-          try {
-            await cloudinary.uploader.destroy(publicId);
-          } catch (err) {
-            console.warn('[Notice]: Cloudinary destroy error:', err.message);
-          }
-        }
-      }
-      updateData.coverImage = req.file.path;
-      if (!updateData.previewType || updateData.previewType === 'crm_dark') {
-        updateData.previewType = 'custom_image';
-      }
+      f.coverImage = req.file.path;
+      if (!f.previewType || f.previewType === 'crm_dark') f.previewType = 'custom_image';
     }
+    if (f.previewType === '') delete f.previewType;
 
-    if (updateData.technologies && typeof updateData.technologies === 'string') {
-      try {
-        updateData.technologies = JSON.parse(updateData.technologies);
-      } catch (e) {
-        updateData.technologies = updateData.technologies.split(',').map((t) => t.trim()).filter(Boolean);
-      }
-    }
-
-    if (updateData.isPublished !== undefined) {
-      updateData.isPublished = updateData.isPublished === 'true' || updateData.isPublished === true;
-    }
-
-    Object.assign(project, updateData);
+    Object.assign(project, f);
     const updated = await project.save();
+    if (req.file && oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
 
-    return res.status(200).json({
-      success: true,
-      message: 'Project updated successfully.',
-      data: updated,
-    });
+    return res.status(200).json({ success: true, message: 'Project updated successfully.', data: updated });
   } catch (error) {
+    if (req.file) await destroyCloudinaryAsset(req.file.path);
     next(error);
   }
 };
 
-// @desc    Toggle publish status
-// @route   PATCH /api/projects/:id/publish
-// @access  Private (Admin)
+// @route   PATCH /api/projects/:id/publish   (admin)
 export const togglePublishProject = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const project = await Project.findById(id);
-    if (!project) {
-      return res.status(404).json({ success: false, message: 'Project not found.' });
-    }
-
+    const project = await Project.findById(req.params.id);
+    if (!project) return res.status(404).json({ success: false, message: 'Project not found.' });
     project.isPublished = !project.isPublished;
     await project.save();
-
     return res.status(200).json({
       success: true,
       message: `Project ${project.isPublished ? 'published' : 'unpublished'} successfully.`,
@@ -264,35 +139,14 @@ export const togglePublishProject = async (req, res, next) => {
   }
 };
 
-// @desc    Delete project
-// @route   DELETE /api/projects/:id
-// @access  Private (Admin)
+// @route   DELETE /api/projects/:id   (admin)
 export const deleteProject = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const project = await Project.findById(id);
-    if (!project) {
-      return res.status(404).json({ success: false, message: 'Project not found.' });
-    }
-
-    // Clean up image on Cloudinary
-    if (project.coverImage && project.coverImage.includes('cloudinary.com')) {
-      const publicId = extractPublicId(project.coverImage);
-      if (publicId) {
-        try {
-          await cloudinary.uploader.destroy(publicId);
-        } catch (err) {
-          console.warn('[Notice]: Cloudinary destroy error:', err.message);
-        }
-      }
-    }
-
-    await Project.findByIdAndDelete(id);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Project deleted successfully.',
-    });
+    const project = await Project.findById(req.params.id);
+    if (!project) return res.status(404).json({ success: false, message: 'Project not found.' });
+    await destroyCloudinaryAsset(project.coverImage);
+    await Project.findByIdAndDelete(project._id);
+    return res.status(200).json({ success: true, message: 'Project deleted successfully.' });
   } catch (error) {
     next(error);
   }

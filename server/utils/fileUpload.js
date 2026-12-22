@@ -1,126 +1,168 @@
-import dotenv from 'dotenv';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { v2 as cloudinary } from 'cloudinary';
-import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import multer from 'multer';
+import crypto from 'crypto';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Ensure .env is loaded from server directory
-dotenv.config({ path: path.join(__dirname, '..', '.env') });
-dotenv.config(); // fallback to current working directory
-
-// Configure Cloudinary using environment variables
+// Reads env lazily so that server.js has already loaded .env.
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET,
+  secure: true,
 });
 
-// Export cloudinary instance so controllers can call destroy()
 export { cloudinary };
 
+// Vercel functions reject request bodies above 4.5 MB, so the default stays below that.
+// On a host without that limit (Render, VPS) raise it with MAX_UPLOAD_MB.
+export const MAX_UPLOAD_BYTES = Math.min(Number(process.env.MAX_UPLOAD_MB) || 4, 15) * 1024 * 1024;
+
 // ─── Helper: extract Cloudinary public_id from a secure URL ─────────────────
-// For images: https://res.cloudinary.com/<cloud>/image/upload/v123/folder/abc.jpg -> folder/abc
-// For raw files: https://res.cloudinary.com/<cloud>/raw/upload/v123/folder/doc.pdf -> folder/doc.pdf
+// images: https://res.cloudinary.com/<cloud>/image/upload/v123/folder/abc.jpg -> folder/abc
+// raw:    https://res.cloudinary.com/<cloud>/raw/upload/v123/folder/doc.pdf  -> folder/doc.pdf
 export const extractPublicId = (url) => {
   try {
-    const parts = url.split('/');
+    const { hostname, pathname } = new URL(url);
+    if (hostname !== 'res.cloudinary.com') return null;
+    const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
     const uploadIdx = parts.indexOf('upload');
     if (uploadIdx === -1) return null;
-    const isRaw = parts.includes('raw');
+    const isRaw = parts[uploadIdx - 1] === 'raw';
     let start = uploadIdx + 1;
     if (parts[start] && /^v\d+$/.test(parts[start])) start += 1;
     const pathWithExt = parts.slice(start).join('/');
+    if (!pathWithExt) return null;
     return isRaw ? pathWithExt : pathWithExt.replace(/\.[^/.]+$/, '');
   } catch {
     return null;
   }
 };
 
-// ─── Cloudinary storage — Project cover images ───────────────────────────────
-const projectStorage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'tattvaa-tech/projects',
-    allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+export const isCloudinaryUrl = (url) => {
+  try {
+    return new URL(url).hostname === 'res.cloudinary.com';
+  } catch {
+    return false;
+  }
+};
+
+export const destroyCloudinaryAsset = async (url, resourceType = 'image') => {
+  if (!url || !isCloudinaryUrl(url)) return;
+  const publicId = extractPublicId(url);
+  if (!publicId) return;
+  try {
+    await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+  } catch (err) {
+    console.warn('[Cloudinary] destroy failed:', err.message);
+  }
+};
+
+// Minimal multer storage engine that streams the upload straight to Cloudinary
+// (replaces multer-storage-cloudinary, which only works with the vulnerable Cloudinary SDK v1).
+class CloudinaryStorage {
+  constructor(paramsFn) {
+    this.paramsFn = paramsFn;
+  }
+
+  _handleFile(req, file, cb) {
+    let options;
+    try {
+      options = this.paramsFn(req, file);
+    } catch (err) {
+      return cb(err);
+    }
+    const upload = cloudinary.uploader.upload_stream(options, (err, result) => {
+      if (err) return cb(Object.assign(new Error(`Upload failed: ${err.message}`), { status: 502 }));
+      cb(null, { path: result.secure_url, filename: result.public_id, size: result.bytes });
+    });
+    file.stream.on('error', (err) => {
+      upload.destroy?.(err);
+      cb(err);
+    });
+    file.stream.pipe(upload);
+  }
+
+  _removeFile(req, file, cb) {
+    destroyCloudinaryAsset(file.path, file.fieldname === 'resume' ? 'raw' : 'image').then(() => cb(null), cb);
+  }
+}
+
+const imageStorage = (folder) =>
+  new CloudinaryStorage(() => ({
+    folder: `tattvaa-tech/${folder}`,
     resource_type: 'image',
-    transformation: [{ quality: 'auto', fetch_format: 'auto' }],
-  },
-});
-
-// ─── Cloudinary storage — Product cover images ───────────────────────────────
-const productStorage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'tattvaa-tech/products',
     allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
-    resource_type: 'image',
     transformation: [{ quality: 'auto', fetch_format: 'auto' }],
-  },
+  }));
+
+// Resumes: random, unguessable public_id (no applicant name in the URL).
+const resumeStorage = new CloudinaryStorage((req, file) => {
+  const ext = (file.originalname.match(/\.(pdf|docx?)$/i) || ['.pdf'])[0].toLowerCase();
+  return {
+    folder: 'tattvaa-tech/resumes',
+    resource_type: 'raw',
+    public_id: `resume-${Date.now()}-${crypto.randomBytes(16).toString('hex')}${ext}`,
+  };
 });
 
-// ─── Cloudinary storage — Insight / case-study cover images ─────────────────
-const insightStorage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'tattvaa-tech/insights',
-    allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
-    resource_type: 'image',
-    transformation: [{ quality: 'auto', fetch_format: 'auto' }],
-  },
-});
+const uploadError = (message) => Object.assign(new Error(message), { isUploadValidation: true });
 
-// ─── Cloudinary storage — Candidate resumes (PDF / DOC / DOCX) ───────────────
-const resumeStorage = new CloudinaryStorage({
-  cloudinary,
-  params: async (req, file) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    const sanitizedOriginal = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-    return {
-      folder: 'tattvaa-tech/resumes',
-      resource_type: 'raw',
-      public_id: `resume-${uniqueSuffix}-${sanitizedOriginal}`,
-    };
-  },
-});
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const RESUME_TYPES = [
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+];
 
-// ─── File filters ─────────────────────────────────────────────────────────────
 const imageFileFilter = (req, file, cb) => {
-  const allowedExts = /\.(jpeg|jpg|png|webp|gif)$/i;
-  if (allowedExts.test(file.originalname)) return cb(null, true);
-  cb(new Error('Only image files (jpeg, jpg, png, webp, gif) are allowed!'));
+  if (/\.(jpe?g|png|webp|gif)$/i.test(file.originalname) && IMAGE_TYPES.includes(file.mimetype)) return cb(null, true);
+  cb(uploadError('Only image files (JPG, PNG, WEBP, GIF) are allowed.'));
 };
 
 const resumeFileFilter = (req, file, cb) => {
-  const allowedExts = /\.(pdf|doc|docx)$/i;
-  if (allowedExts.test(file.originalname)) return cb(null, true);
-  cb(new Error('Only document files (PDF, DOC, DOCX) are allowed for resumes!'));
+  // Some browsers send DOC/DOCX as application/octet-stream; the extension check still applies.
+  const typeOk = RESUME_TYPES.includes(file.mimetype) || file.mimetype === 'application/octet-stream';
+  if (/\.(pdf|docx?)$/i.test(file.originalname) && typeOk) return cb(null, true);
+  cb(uploadError('Only PDF, DOC or DOCX files are allowed for resumes.'));
 };
 
-// ─── Exported multer instances ────────────────────────────────────────────────
-export const uploadProjectImage = multer({
-  storage: projectStorage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
-  fileFilter: imageFileFilter,
+// Automated tests run without a Cloudinary account: files are read into memory and
+// given a fake Cloudinary URL. Never active outside NODE_ENV=test.
+const testStorage = {
+  _handleFile(req, file, cb) {
+    const chunks = [];
+    file.stream.on('data', (c) => chunks.push(c));
+    file.stream.on('error', cb);
+    file.stream.on('end', () => {
+      const kind = file.fieldname === 'resume' ? 'raw' : 'image';
+      cb(null, {
+        size: Buffer.concat(chunks).length,
+        path: `https://res.cloudinary.com/test-cloud/${kind}/upload/v1/tattvaa-tech/test/${crypto.randomBytes(6).toString('hex')}-${file.originalname}`,
+      });
+    });
+  },
+  _removeFile(req, file, cb) {
+    cb(null);
+  },
+};
+const storageFor = (real) => (process.env.NODE_ENV === 'test' ? testStorage : real);
+
+const limits = { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 30, fieldSize: 20 * 1024 };
+
+// Uploads need Cloudinary; fail with a clear message instead of a crash if it is not configured.
+const requireCloudinary = (req, res, next) => {
+  req.uploadLimitBytes = MAX_UPLOAD_BYTES;
+  const isMultipart = (req.headers['content-type'] || '').startsWith('multipart/form-data');
+  if (isMultipart && !process.env.CLOUDINARY_CLOUD_NAME && process.env.NODE_ENV !== 'test') {
+    return res.status(503).json({ success: false, message: 'File uploads are not configured on the server yet.' });
+  }
+  next();
+};
+
+const withGuard = (instance) => ({
+  single: (field) => [requireCloudinary, instance.single(field)],
 });
 
-export const uploadProductImage = multer({
-  storage: productStorage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
-  fileFilter: imageFileFilter,
-});
-
-export const uploadInsightImage = multer({
-  storage: insightStorage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
-  fileFilter: imageFileFilter,
-});
-
-export const uploadResume = multer({
-  storage: resumeStorage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB
-  fileFilter: resumeFileFilter,
-});
+export const uploadProjectImage = withGuard(multer({ storage: storageFor(imageStorage('projects')), limits, fileFilter: imageFileFilter }));
+export const uploadProductImage = withGuard(multer({ storage: storageFor(imageStorage('products')), limits, fileFilter: imageFileFilter }));
+export const uploadInsightImage = withGuard(multer({ storage: storageFor(imageStorage('insights')), limits, fileFilter: imageFileFilter }));
+export const uploadResume = withGuard(multer({ storage: storageFor(resumeStorage), limits, fileFilter: resumeFileFilter }));

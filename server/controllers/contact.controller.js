@@ -1,133 +1,68 @@
 import Contact from '../models/Contact.js';
-import mongoose from 'mongoose';
 import { sendEnquiryNotificationToCompanyHead } from '../utils/emailService.js';
+import { str, isValidEmail, searchRegex } from '../utils/security.js';
 
-// In-memory fallback
-const inMemoryContacts = [];
+export const CONTACT_STATUSES = ['New', 'Contacted', 'In Discussion', 'Converted', 'Closed'];
 
-// @desc    Submit a new contact enquiry (Public Form)
+// @desc    Submit a new contact enquiry (public form)
 // @route   POST /api/contact
-// @access  Public
+// @access  Public (rate limited)
 export const submitContact = async (req, res, next) => {
   try {
-    const { name, email, company, message } = req.body;
+    const body = req.body || {};
+
+    // Honeypot: real visitors never fill this hidden field; bots usually do.
+    if (str(body.website)) {
+      return res.status(201).json({ success: true, message: 'Thank you! Your message has been received.' });
+    }
+
+    const name = str(body.name, 100);
+    const email = str(body.email, 254).toLowerCase();
+    const company = str(body.company, 120);
+    const message = str(body.message, 2000);
 
     if (!name || !email || !message) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide all required fields: name, email, and message.',
-      });
+      return res.status(400).json({ success: false, message: 'Please provide all required fields: name, email, and message.' });
+    }
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
     }
 
-    const emailRegex = /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/;
-    if (!emailRegex.test(email)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide a valid email address.',
-      });
-    }
+    const saved = await Contact.create({ name, email, company, message, status: 'New' });
 
-    let savedContact = null;
-    const isDbConnected = mongoose.connection.readyState === 1;
-
-    if (isDbConnected) {
-      savedContact = await Contact.create({
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        company: company ? company.trim() : '',
-        message: message.trim(),
-        status: 'New',
-      });
-    } else {
-      savedContact = {
-        _id: 'mem_' + Date.now(),
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        company: company ? company.trim() : '',
-        message: message.trim(),
-        status: 'New',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      inMemoryContacts.unshift(savedContact);
-    }
-
-    // Dispatch email notification to company head in the background (fire-and-forget safely)
-    sendEnquiryNotificationToCompanyHead({
-      name: savedContact.name,
-      email: savedContact.email,
-      company: savedContact.company,
-      message: savedContact.message,
-      submissionDate: savedContact.createdAt,
-    }).catch((err) => {
-      console.warn('[Notice]: Background email task encountered error:', err.message);
+    // Email is best-effort: the enquiry is already safely stored. Awaited so it
+    // finishes before a serverless function is frozen.
+    await sendEnquiryNotificationToCompanyHead({
+      name: saved.name,
+      email: saved.email,
+      company: saved.company,
+      message: saved.message,
+      submissionDate: saved.createdAt,
     });
 
     return res.status(201).json({
       success: true,
       message: 'Thank you! Your message has been received. Our team will get back to you shortly.',
-      data: savedContact,
-      source: isDbConnected ? 'mongodb' : 'memory_fallback',
+      data: { id: saved._id, createdAt: saved.createdAt },
     });
   } catch (error) {
-    if (error.name === 'ValidationError') {
-      const messages = Object.values(error.errors).map((val) => val.message);
-      return res.status(400).json({
-        success: false,
-        message: messages.join(', '),
-      });
-    }
     next(error);
   }
 };
 
 // @desc    Get all enquiries with search and filter
 // @route   GET /api/contact
-// @access  Public / Admin
+// @access  Private (Admin)
 export const getContacts = async (req, res, next) => {
   try {
-    const { status, search } = req.query;
-    const isDbConnected = mongoose.connection.readyState === 1;
+    const status = str(req.query.status, 40);
+    const query = {};
+    if (status && status !== 'All' && CONTACT_STATUSES.includes(status)) query.status = status;
+    const regex = searchRegex(req.query.search);
+    if (regex) query.$or = [{ name: regex }, { email: regex }, { company: regex }, { message: regex }];
 
-    if (isDbConnected) {
-      const query = {};
-      if (status && status !== 'All') {
-        query.status = status;
-      }
-      if (search && search.trim()) {
-        const regex = new RegExp(search.trim(), 'i');
-        query.$or = [{ name: regex }, { email: regex }, { company: regex }, { message: regex }];
-      }
-
-      const contacts = await Contact.find(query).sort({ createdAt: -1 });
-      return res.status(200).json({
-        success: true,
-        count: contacts.length,
-        data: contacts,
-        source: 'mongodb',
-      });
-    } else {
-      let filtered = [...inMemoryContacts];
-      if (status && status !== 'All') {
-        filtered = filtered.filter((c) => c.status === status);
-      }
-      if (search && search.trim()) {
-        const s = search.toLowerCase();
-        filtered = filtered.filter(
-          (c) =>
-            c.name.toLowerCase().includes(s) ||
-            c.email.toLowerCase().includes(s) ||
-            (c.company && c.company.toLowerCase().includes(s)) ||
-            c.message.toLowerCase().includes(s)
-        );
-      }
-      return res.status(200).json({
-        success: true,
-        count: filtered.length,
-        data: filtered,
-        source: 'memory_fallback',
-      });
-    }
+    const contacts = await Contact.find(query).sort({ createdAt: -1 }).limit(1000);
+    return res.status(200).json({ success: true, count: contacts.length, data: contacts });
   } catch (error) {
     next(error);
   }
@@ -138,38 +73,17 @@ export const getContacts = async (req, res, next) => {
 // @access  Private (Admin)
 export const updateContactStatus = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const { status, notes } = req.body;
-
-    const validStatuses = ['New', 'Contacted', 'In Discussion', 'Converted', 'Closed'];
-    if (status && !validStatuses.includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: `Invalid status. Allowed values: ${validStatuses.join(', ')}`,
-      });
+    const { status, notes } = req.body || {};
+    if (status !== undefined && !CONTACT_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid status. Allowed values: ${CONTACT_STATUSES.join(', ')}` });
     }
 
-    const isDbConnected = mongoose.connection.readyState === 1;
-    if (isDbConnected && mongoose.isValidObjectId(id)) {
-      const updateData = {};
-      if (status) updateData.status = status;
-      if (notes !== undefined) updateData.notes = notes;
+    const update = {};
+    if (status !== undefined) update.status = status;
+    if (notes !== undefined) update.notes = str(notes, 5000);
 
-      const contact = await Contact.findByIdAndUpdate(id, updateData, { new: true, runValidators: true });
-      if (!contact) {
-        return res.status(404).json({ success: false, message: 'Enquiry not found.' });
-      }
-      return res.status(200).json({ success: true, message: 'Status updated successfully.', data: contact });
-    }
-
-    const contact = inMemoryContacts.find((c) => c._id === id);
-    if (!contact) {
-      return res.status(404).json({ success: false, message: 'Enquiry not found.' });
-    }
-    if (status) contact.status = status;
-    if (notes !== undefined) contact.notes = notes;
-    contact.updatedAt = new Date().toISOString();
-
+    const contact = await Contact.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
+    if (!contact) return res.status(404).json({ success: false, message: 'Enquiry not found.' });
     return res.status(200).json({ success: true, message: 'Status updated successfully.', data: contact });
   } catch (error) {
     next(error);
@@ -181,22 +95,8 @@ export const updateContactStatus = async (req, res, next) => {
 // @access  Private (Admin)
 export const deleteContact = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const isDbConnected = mongoose.connection.readyState === 1;
-
-    if (isDbConnected && mongoose.isValidObjectId(id)) {
-      const deleted = await Contact.findByIdAndDelete(id);
-      if (!deleted) {
-        return res.status(404).json({ success: false, message: 'Enquiry not found.' });
-      }
-      return res.status(200).json({ success: true, message: 'Enquiry deleted successfully.' });
-    }
-
-    const index = inMemoryContacts.findIndex((c) => c._id === id);
-    if (index === -1) {
-      return res.status(404).json({ success: false, message: 'Enquiry not found.' });
-    }
-    inMemoryContacts.splice(index, 1);
+    const deleted = await Contact.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, message: 'Enquiry not found.' });
     return res.status(200).json({ success: true, message: 'Enquiry deleted successfully.' });
   } catch (error) {
     next(error);

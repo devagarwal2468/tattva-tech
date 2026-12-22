@@ -18,12 +18,18 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: [true, 'Password is required'],
-      minlength: [6, 'Password must be at least 6 characters'],
+      minlength: [10, 'Password must be at least 10 characters'],
+      maxlength: [200, 'Password is too long'],
     },
     role: {
       type: String,
       enum: ['admin', 'superadmin'],
       default: 'admin',
+    },
+    // Bumped on every password change so tokens issued before it stop working.
+    tokenVersion: {
+      type: Number,
+      default: 0,
     },
   },
   {
@@ -32,13 +38,20 @@ const userSchema = new mongoose.Schema(
 );
 
 // Hash password before saving
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) {
-    return next();
-  }
-  const salt = await bcrypt.genSalt(10);
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
+  const salt = await bcrypt.genSalt(12);
   this.password = await bcrypt.hash(this.password, salt);
-  next();
+});
+
+// Never send the password hash in an API response, even by accident.
+userSchema.set('toJSON', {
+  transform: (doc, ret) => {
+    delete ret.password;
+    delete ret.tokenVersion;
+    delete ret.__v;
+    return ret;
+  },
 });
 
 // Compare password helper

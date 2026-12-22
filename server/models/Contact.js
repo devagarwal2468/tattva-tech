@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { isValidEmail } from '../utils/security.js';
 
 const contactSchema = new mongoose.Schema(
   {
@@ -14,7 +15,8 @@ const contactSchema = new mongoose.Schema(
       required: [true, 'Email is required'],
       trim: true,
       lowercase: true,
-      match: [/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/, 'Please provide a valid email address'],
+      maxlength: [254, 'Email is too long'],
+      validate: { validator: isValidEmail, message: 'Please provide a valid email address' },
     },
     company: {
       type: String,
@@ -37,12 +39,15 @@ const contactSchema = new mongoose.Schema(
     notes: {
       type: String,
       default: '',
+      maxlength: [5000, 'Notes cannot exceed 5000 characters'],
     },
   },
   {
     timestamps: true,
   }
 );
+
+contactSchema.index({ createdAt: -1 });
 
 const Contact = mongoose.model('Contact', contactSchema);
 export default Contact;

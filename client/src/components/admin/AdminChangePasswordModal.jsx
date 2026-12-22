@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle, KeyRound, Loader2, X } from 'lucide-react';
 import { changeAdminPassword } from '../../services/api';
 
-export default function AdminChangePasswordModal({ isOpen, onClose, token }) {
+export default function AdminChangePasswordModal({ isOpen, onClose, token, onTokenChange }) {
   const [formData, setFormData] = useState({
     currentPassword: '',
     newPassword: '',
@@ -44,8 +44,8 @@ export default function AdminChangePasswordModal({ isOpen, onClose, token }) {
     setError('');
     setSuccess('');
 
-    if (formData.newPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
+    if (formData.newPassword.length < 10) {
+      setError('New password must be at least 10 characters.');
       return;
     }
 
@@ -60,6 +60,11 @@ export default function AdminChangePasswordModal({ isOpen, onClose, token }) {
         currentPassword: formData.currentPassword,
         newPassword: formData.newPassword,
       }, token);
+      // The server signs out all other sessions and returns a fresh token for this one.
+      if (result.token) {
+        localStorage.setItem('tattva_admin_token', result.token);
+        onTokenChange?.(result.token);
+      }
       setSuccess(result.message || 'Password changed successfully.');
       setFormData({ currentPassword: '', newPassword: '', confirmPassword: '' });
     } catch (requestError) {
@@ -138,7 +143,7 @@ export default function AdminChangePasswordModal({ isOpen, onClose, token }) {
             <input
               autoComplete="new-password"
               className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
-              minLength={6}
+              minLength={10}
               name="newPassword"
               onChange={handleChange}
               required
@@ -152,7 +157,7 @@ export default function AdminChangePasswordModal({ isOpen, onClose, token }) {
             <input
               autoComplete="new-password"
               className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
-              minLength={6}
+              minLength={10}
               name="confirmPassword"
               onChange={handleChange}
               required

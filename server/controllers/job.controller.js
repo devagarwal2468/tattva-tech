@@ -1,287 +1,132 @@
 import Job from '../models/Job.js';
-import mongoose from 'mongoose';
+import { str, stringList, searchRegex } from '../utils/security.js';
 
-const initialJobs = [
-  {
-    title: 'Senior Full-Stack Engineer (MERN / Next.js)',
-    department: 'Engineering',
-    employmentType: 'Full-Time',
-    location: 'Remote (India / Global)',
-    salary: '₹22L - ₹35L / yr',
-    description:
-      'Architect and ship high-scale React, Node.js, and MongoDB/PostgreSQL SaaS systems with high performance and test coverage.',
-    requirements: [
-      'Expertise in modern React, TypeScript, Node.js and Express',
-      'Demonstrated experience with MongoDB, Redis, and schema design',
-      'Strong sense of UI polish and API contract reliability',
-    ],
-    responsibilities: [
-      'Lead architecture and engineering of high-throughput web portals',
-      'Collaborate with product designers to implement responsive, accessible UIs',
-      'Mentor junior engineers and conduct rigorous code reviews',
-    ],
-    status: 'Published',
-  },
-  {
-    title: 'AI / Machine Learning Engineer',
-    department: 'AI & Research',
-    employmentType: 'Full-Time',
-    location: 'Remote / Bengaluru Hub',
-    salary: '₹25L - ₹40L / yr',
-    description:
-      'Design, evaluate, and deploy autonomous LLM agents, RAG knowledge retrieval systems, and vector embedding pipelines.',
-    requirements: [
-      'Hands-on experience with OpenAI APIs, LangChain, or LlamaIndex',
-      'Python proficiency with FastAPI and asynchronous event workers',
-      'Familiarity with Pinecone, Milvus, or pgvector architectures',
-    ],
-    responsibilities: [
-      'Build scalable RAG retrieval pipelines with real-time vector search',
-      'Fine-tune open-weight models for specialized enterprise workflows',
-      'Optimize latency and token costs across multi-agent systems',
-    ],
-    status: 'Published',
-  },
-  {
-    title: 'Senior Product Designer (UI/UX)',
-    department: 'Design',
-    employmentType: 'Full-Time',
-    location: 'Remote',
-    salary: '₹18L - ₹28L / yr',
-    description:
-      'Create world-class interfaces, interactive Figma prototypes, and cohesive design tokens for our in-house products and client systems.',
-    requirements: [
-      'Stunning portfolio demonstrating clean SaaS and mobile app UX',
-      'Mastery of Figma component architecture and auto-layout',
-      'Experience conducting user interviews and usability audits',
-    ],
-    responsibilities: [
-      'Design comprehensive Figma design systems and reusable token libraries',
-      'Work side-by-side with frontend engineers to ensure pixel-perfect delivery',
-      'Prototype animations and micro-interactions',
-    ],
-    status: 'Published',
-  },
-  {
-    title: 'Cloud DevOps & Site Reliability Engineer',
-    department: 'Infrastructure',
-    employmentType: 'Full-Time',
-    location: 'Remote',
-    salary: '₹20L - ₹32L / yr',
-    description:
-      'Maintain rock-solid 99.99% uptime, automate Kubernetes clusters, configure CI/CD pipelines, and secure cloud environments.',
-    requirements: [
-      'Proficiency in AWS or GCP cloud orchestration and Terraform',
-      'Docker containerization and automated GitHub Actions workflows',
-      'Monitoring expertise with Prometheus, Grafana, and Datadog',
-    ],
-    responsibilities: [
-      'Manage multi-region AWS cloud deployments and auto-scaling groups',
-      'Design zero-downtime CI/CD deployment pipelines',
-      'Implement automated backup and disaster recovery playbooks',
-    ],
-    status: 'Published',
-  },
-];
+const JOB_STATUSES = ['Published', 'Closed', 'Draft'];
+const EMPLOYMENT_TYPES = ['Full-Time', 'Part-Time', 'Contract', 'Internship'];
 
-const seedJobsIfEmpty = async () => {
-  if (mongoose.connection.readyState === 1) {
-    const count = await Job.countDocuments();
-    if (count === 0) {
-      await Job.insertMany(initialJobs);
-      console.log('[Database Seeded]: Initial job vacancies inserted.');
-    }
-  }
+// Note: no demo jobs are inserted any more. The old code auto-published four
+// sample openings (with salaries) whenever the collection was empty.
+
+const parseDeadline = (value) => {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? undefined : d;
 };
 
-// @desc    Get published jobs for public Careers page
-// @route   GET /api/jobs
-// @access  Public
+// Builds a clean update object from the request: only known fields, right types.
+const jobFields = (body = {}) => {
+  const out = {};
+  if (body.title !== undefined) out.title = str(body.title, 150);
+  if (body.department !== undefined) out.department = str(body.department, 80) || 'Engineering';
+  if (body.employmentType !== undefined) out.employmentType = str(body.employmentType, 40);
+  if (body.location !== undefined) out.location = str(body.location, 120);
+  if (body.salary !== undefined) out.salary = str(body.salary, 120);
+  if (body.description !== undefined) out.description = str(body.description, 10000);
+  if (body.requirements !== undefined) out.requirements = stringList(body.requirements, /\n/);
+  if (body.responsibilities !== undefined) out.responsibilities = stringList(body.responsibilities, /\n/);
+  const deadline = parseDeadline(body.deadline);
+  if (deadline !== undefined) out.deadline = deadline;
+  if (body.status !== undefined) out.status = str(body.status, 20);
+  return out;
+};
+
+const invalidEnum = (fields) => {
+  if (fields.status !== undefined && !JOB_STATUSES.includes(fields.status)) return 'Invalid status. Must be Published, Closed, or Draft.';
+  if (fields.employmentType !== undefined && !EMPLOYMENT_TYPES.includes(fields.employmentType)) {
+    return `Invalid employment type. Must be one of: ${EMPLOYMENT_TYPES.join(', ')}.`;
+  }
+  return null;
+};
+
+// @route   GET /api/jobs   (public: only published jobs)
 export const getPublicJobs = async (req, res, next) => {
   try {
-    await seedJobsIfEmpty();
     const jobs = await Job.find({ status: 'Published' }).sort({ createdAt: -1 });
-    return res.status(200).json({
-      success: true,
-      count: jobs.length,
-      data: jobs,
-    });
+    return res.status(200).json({ success: true, count: jobs.length, data: jobs });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Get all jobs for Admin (Published, Closed, Draft)
-// @route   GET /api/jobs/admin/all
-// @access  Private (Admin)
+// @route   GET /api/jobs/admin/all   (admin)
 export const getAllJobsAdmin = async (req, res, next) => {
   try {
-    const { status, search } = req.query;
-    await seedJobsIfEmpty();
-
+    const status = str(req.query.status, 20);
     const query = {};
-    if (status && status !== 'All') {
-      query.status = status;
-    }
-    if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
-      query.$or = [{ title: regex }, { department: regex }, { location: regex }];
-    }
+    if (status && status !== 'All' && JOB_STATUSES.includes(status)) query.status = status;
+    const regex = searchRegex(req.query.search);
+    if (regex) query.$or = [{ title: regex }, { department: regex }, { location: regex }];
 
     const jobs = await Job.find(query).sort({ createdAt: -1 });
-    return res.status(200).json({
-      success: true,
-      count: jobs.length,
-      data: jobs,
-    });
+    return res.status(200).json({ success: true, count: jobs.length, data: jobs });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Create new job vacancy
-// @route   POST /api/jobs
-// @access  Private (Admin)
+// @route   POST /api/jobs   (admin)
 export const createJob = async (req, res, next) => {
   try {
-    let {
-      title,
-      department,
-      employmentType,
-      location,
-      salary,
-      description,
-      requirements,
-      responsibilities,
-      deadline,
-      status,
-    } = req.body;
-
-    if (!title || !description || !location) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide title, description, and location.',
-      });
+    const fields = jobFields(req.body);
+    if (!fields.title || !fields.description || !fields.location) {
+      return res.status(400).json({ success: false, message: 'Please provide title, description, and location.' });
     }
-
-    const parseArray = (input) => {
-      if (Array.isArray(input)) return input;
-      if (typeof input === 'string') {
-        try {
-          return JSON.parse(input);
-        } catch {
-          return input.split('\n').map((s) => s.trim()).filter(Boolean);
-        }
-      }
-      return [];
-    };
+    const bad = invalidEnum(fields);
+    if (bad) return res.status(400).json({ success: false, message: bad });
 
     const job = await Job.create({
-      title: title.trim(),
-      department: department || 'Engineering',
-      employmentType: employmentType || 'Full-Time',
-      location: location.trim(),
-      salary: salary || 'Competitive',
-      description: description.trim(),
-      requirements: parseArray(requirements),
-      responsibilities: parseArray(responsibilities),
-      deadline: deadline ? new Date(deadline) : null,
-      status: status || 'Published',
+      department: 'Engineering',
+      employmentType: 'Full-Time',
+      salary: 'Competitive',
+      status: 'Published',
+      ...fields,
     });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Job vacancy created successfully.',
-      data: job,
-    });
+    return res.status(201).json({ success: true, message: 'Job vacancy created successfully.', data: job });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Update job vacancy
-// @route   PUT /api/jobs/:id
-// @access  Private (Admin)
+// @route   PUT /api/jobs/:id   (admin)
 export const updateJob = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    let updateData = { ...req.body };
-
-    const parseArray = (input) => {
-      if (Array.isArray(input)) return input;
-      if (typeof input === 'string') {
-        try {
-          return JSON.parse(input);
-        } catch {
-          return input.split('\n').map((s) => s.trim()).filter(Boolean);
-        }
-      }
-      return [];
-    };
-
-    if (updateData.requirements) updateData.requirements = parseArray(updateData.requirements);
-    if (updateData.responsibilities) updateData.responsibilities = parseArray(updateData.responsibilities);
-
-    const job = await Job.findByIdAndUpdate(id, updateData, { new: true, runValidators: true });
-    if (!job) {
-      return res.status(404).json({ success: false, message: 'Job not found.' });
+    const fields = jobFields(req.body);
+    for (const key of ['title', 'description', 'location']) {
+      if (fields[key] === '') return res.status(400).json({ success: false, message: `${key[0].toUpperCase() + key.slice(1)} cannot be empty.` });
     }
+    const bad = invalidEnum(fields);
+    if (bad) return res.status(400).json({ success: false, message: bad });
 
-    return res.status(200).json({
-      success: true,
-      message: 'Job updated successfully.',
-      data: job,
-    });
+    const job = await Job.findByIdAndUpdate(req.params.id, fields, { returnDocument: 'after', runValidators: true });
+    if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
+    return res.status(200).json({ success: true, message: 'Job updated successfully.', data: job });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Update job status (Published, Closed, Draft)
-// @route   PATCH /api/jobs/:id/status
-// @access  Private (Admin)
+// @route   PATCH /api/jobs/:id/status   (admin)
 export const updateJobStatus = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const { status } = req.body;
-
-    if (!['Published', 'Closed', 'Draft'].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid status. Must be Published, Closed, or Draft.',
-      });
+    const status = req.body?.status;
+    if (!JOB_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid status. Must be Published, Closed, or Draft.' });
     }
-
-    const job = await Job.findByIdAndUpdate(id, { status }, { new: true });
-    if (!job) {
-      return res.status(404).json({ success: false, message: 'Job not found.' });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: `Job status updated to ${status}.`,
-      data: job,
-    });
+    const job = await Job.findByIdAndUpdate(req.params.id, { status }, { returnDocument: 'after' });
+    if (!job) return res.status(404).json({ success: false, message: 'Job not found.' });
+    return res.status(200).json({ success: true, message: `Job status updated to ${status}.`, data: job });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Delete job
-// @route   DELETE /api/jobs/:id
-// @access  Private (Admin)
+// @route   DELETE /api/jobs/:id   (admin)
 export const deleteJob = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const deleted = await Job.findByIdAndDelete(id);
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Job not found.' });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: 'Job deleted successfully.',
-    });
+    const deleted = await Job.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, message: 'Job not found.' });
+    return res.status(200).json({ success: true, message: 'Job deleted successfully.' });
   } catch (error) {
     next(error);
   }

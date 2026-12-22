@@ -1,37 +1,39 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import { getJwtSecret } from '../config/env.js';
+
+export const TOKEN_TTL = process.env.JWT_EXPIRES_IN || '12h';
+
+export const signToken = (user) =>
+  jwt.sign({ id: String(user._id), tv: user.tokenVersion || 0 }, getJwtSecret(), {
+    expiresIn: TOKEN_TTL,
+    algorithm: 'HS256',
+  });
 
 export const protectAdmin = async (req, res, next) => {
-  let token = null;
-
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-    token = req.headers.authorization.split(' ')[1];
-  }
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null;
 
   if (!token) {
-    return res.status(401).json({
-      success: false,
-      message: 'Not authorized to access this route. No token provided.',
-    });
+    return res.status(401).json({ success: false, message: 'Not authorized. Please log in.' });
+  }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
+  } catch {
+    return res.status(401).json({ success: false, message: 'Your session has expired. Please log in again.' });
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'tattva_tech_ultra_secure_jwt_secret_key_2026');
     const user = await User.findById(decoded.id).select('-password');
-
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'The admin user belonging to this token no longer exists.',
-      });
+    // tokenVersion changes when the password changes, which logs out every old session.
+    if (!user || (user.tokenVersion || 0) !== (decoded.tv || 0)) {
+      return res.status(401).json({ success: false, message: 'Your session has expired. Please log in again.' });
     }
-
     req.user = user;
-    next();
+    return next();
   } catch (error) {
-    return res.status(401).json({
-      success: false,
-      message: 'Not authorized. Token verification failed or expired.',
-    });
+    return next(error);
   }
 };

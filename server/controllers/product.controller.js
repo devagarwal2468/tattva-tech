@@ -1,370 +1,156 @@
 import Product from '../models/Product.js';
-import mongoose from 'mongoose';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { cloudinary, extractPublicId } from '../utils/fileUpload.js';
+import { destroyCloudinaryAsset } from '../utils/fileUpload.js';
+import { str, bool, stringList, safeHttpUrl, searchRegex } from '../utils/security.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const PREVIEW_TYPES = ['mail', 'crm', 'agent', 'analytics', 'custom_image'];
 
-// Initial products seed fallback
-const defaultProducts = [
-  {
-    name: 'MailPilot',
-    tagline: 'Email automation for modern businesses with high deliverability.',
-    category: 'Marketing',
-    badge: 'Flagship',
-    icon: 'Send',
-    previewType: 'mail',
-    description:
-      'MailPilot helps businesses automate outreach, nurture leads and scale communication with powerful email marketing tools, domain reputation monitoring, and autonomous follow-ups.',
-    productUrl: 'https://mailpilot.tattvatech.com',
-    features: ['Instant SMTP Delivery', 'Smart Spam Protection', 'Dynamic Personalization', 'Analytics Suite'],
-    metrics: {
-      activeUsers: '10K+',
-      deliveryRate: '98%',
-      engagement: '3x',
-    },
-    isFeatured: true,
-    isPublished: true,
-    order: 1,
-  },
-  {
-    name: 'LeadFlow CRM',
-    tagline: 'Manage leads, clients and sales pipelines with intuitive ease.',
-    category: 'CRM',
-    badge: 'Top Rated',
-    icon: 'Users',
-    previewType: 'crm',
-    description:
-      'A high-performance pipeline manager for closing enterprise deals, tracking sales team quota velocity, and syncing revenue data in real-time.',
-    productUrl: 'https://leadflow.tattvatech.com',
-    features: ['Visual Kanban Pipeline', 'Automated Deal Scoring', 'Stripe & Quickbooks Sync', 'Team Activity Logs'],
-    metrics: {
-      activeUsers: '8.5K+',
-      deliveryRate: '99.9%',
-      engagement: '2.5x',
-    },
-    isFeatured: false,
-    isPublished: true,
-    order: 2,
-  },
-  {
-    name: 'AI Agent Hub',
-    tagline: 'Build, test and deploy autonomous multi-agent AI teams in minutes.',
-    category: 'AI Agents',
-    badge: 'New AI',
-    icon: 'Bot',
-    previewType: 'agent',
-    description:
-      'Deploy autonomous teams of LLM-powered workers that collaborate to solve complex customer queries, draft engineering specs, and execute web research.',
-    productUrl: 'https://aihub.tattvatech.com',
-    features: ['Multi-Agent Mesh', 'Deterministic Tool Calling', 'Long-term Memory Store', 'Audit Guardrails'],
-    metrics: {
-      activeUsers: '15K+',
-      deliveryRate: '99%',
-      engagement: '5x',
-    },
-    isFeatured: false,
-    isPublished: true,
-    order: 3,
-  },
-  {
-    name: 'InsightBoard',
-    tagline: 'Turn fragmented data silos into real-time actionable visual insights.',
-    category: 'Analytics',
-    badge: 'Enterprise',
-    icon: 'BarChart3',
-    previewType: 'analytics',
-    description:
-      'Unified executive intelligence dashboard uniting disparate analytics databases into sub-second visual charts, anomaly alerts, and revenue forecasts.',
-    productUrl: 'https://insightboard.tattvatech.com',
-    features: ['Sub-second OLAP Queries', 'Automated Anomaly Detection', 'Custom Executive Reports', 'Role-based Access'],
-    metrics: {
-      activeUsers: '12K+',
-      deliveryRate: '100%',
-      engagement: '4x',
-    },
-    isFeatured: false,
-    isPublished: true,
-    order: 4,
-  },
-];
+// Note: no demo products are inserted into the database any more (the old code
+// auto-inserted four products with invented user counts). The public Products
+// section still shows its built-in list when the database has none.
 
-// Seed initial products if collection is empty
-const seedProductsIfEmpty = async () => {
-  if (mongoose.connection.readyState === 1) {
-    const count = await Product.countDocuments();
-    if (count === 0) {
-      await Product.insertMany(defaultProducts);
-      console.log('[Database Seeded]: Initial SaaS products inserted.');
+const parseMetrics = (value) => {
+  let m = value;
+  if (typeof m === 'string') {
+    try {
+      m = JSON.parse(m);
+    } catch {
+      return undefined;
     }
   }
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return undefined;
+  return {
+    activeUsers: str(m.activeUsers, 30),
+    deliveryRate: str(m.deliveryRate, 30),
+    engagement: str(m.engagement, 30),
+  };
 };
 
-// @desc    Get published products for public /products page
-// @route   GET /api/products
-// @access  Public
+const productFields = (body = {}) => {
+  const out = {};
+  if (body.name !== undefined) out.name = str(body.name, 100);
+  if (body.tagline !== undefined) out.tagline = str(body.tagline, 200);
+  if (body.category !== undefined) out.category = str(body.category, 60);
+  if (body.description !== undefined) out.description = str(body.description, 5000);
+  if (body.badge !== undefined) out.badge = str(body.badge, 40);
+  if (body.icon !== undefined) out.icon = str(body.icon, 40);
+  if (body.previewType !== undefined) out.previewType = str(body.previewType, 30);
+  if (body.productUrl !== undefined) out.productUrl = safeHttpUrl(body.productUrl);
+  if (body.coverImage !== undefined && typeof body.coverImage === 'string') out.coverImage = safeHttpUrl(body.coverImage);
+  if (body.features !== undefined) out.features = stringList(body.features, /,/);
+  if (body.metrics !== undefined) {
+    const m = parseMetrics(body.metrics);
+    if (m) out.metrics = m;
+  }
+  const featured = bool(body.isFeatured);
+  if (featured !== undefined) out.isFeatured = featured;
+  const published = bool(body.isPublished);
+  if (published !== undefined) out.isPublished = published;
+  if (body.order !== undefined) out.order = Math.max(-1000, Math.min(1000, parseInt(body.order, 10) || 0));
+  return out;
+};
+
+const problem = (f) => {
+  if (f.productUrl === null) return 'Product URL must start with http:// or https://';
+  if (f.coverImage === null) return 'Cover image URL must start with http:// or https://';
+  if (f.previewType !== undefined && f.previewType !== '' && !PREVIEW_TYPES.includes(f.previewType)) return 'Invalid preview type.';
+  return null;
+};
+
+// @route   GET /api/products   (public)
 export const getPublicProducts = async (req, res, next) => {
   try {
-    const { category } = req.query;
-    await seedProductsIfEmpty();
-
+    const category = str(req.query.category, 60);
     const query = { isPublished: true };
-    if (category && category !== 'All' && category !== 'All Products') {
-      query.category = category;
-    }
-
+    if (category && category !== 'All' && category !== 'All Products') query.category = category;
     const products = await Product.find(query).sort({ order: 1, createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      count: products.length,
-      data: products,
-    });
+    return res.status(200).json({ success: true, count: products.length, data: products });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Get all products (published & unpublished) for Admin
-// @route   GET /api/products/admin/all
-// @access  Private (Admin)
+// @route   GET /api/products/admin/all   (admin)
 export const getAllProductsAdmin = async (req, res, next) => {
   try {
-    const { category, search } = req.query;
-    await seedProductsIfEmpty();
-
+    const category = str(req.query.category, 60);
     const query = {};
-    if (category && category !== 'All' && category !== 'All Products') {
-      query.category = category;
-    }
-
-    if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
-      query.$or = [{ name: regex }, { tagline: regex }, { category: regex }, { badge: regex }];
-    }
-
+    if (category && category !== 'All' && category !== 'All Products') query.category = category;
+    const regex = searchRegex(req.query.search);
+    if (regex) query.$or = [{ name: regex }, { tagline: regex }, { category: regex }, { badge: regex }];
     const products = await Product.find(query).sort({ order: 1, createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      count: products.length,
-      data: products,
-    });
+    return res.status(200).json({ success: true, count: products.length, data: products });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Create new product
-// @route   POST /api/products
-// @access  Private (Admin)
+// @route   POST /api/products   (admin, optional coverImage file)
 export const createProduct = async (req, res, next) => {
   try {
-    const {
-      name,
-      tagline,
-      category,
-      description,
-      badge,
-      icon,
-      previewType,
-      productUrl,
-      features,
-      metrics,
-      isFeatured,
-      isPublished,
-      order,
-    } = req.body;
+    const f = productFields(req.body);
+    if (req.file) f.coverImage = req.file.path;
 
-    if (!name || !tagline || !category) {
-      return res.status(400).json({
-        success: false,
-        message: 'Product name, tagline, and category are required.',
-      });
-    }
-
-    // Cover image path if uploaded (Cloudinary secure URL)
-    let coverImage = '';
-    if (req.file) {
-      coverImage = req.file.path;
-    } else if (req.body.coverImage) {
-      coverImage = req.body.coverImage;
-    }
-
-    // Parse features array
-    let parsedFeatures = [];
-    if (features) {
-      if (Array.isArray(features)) {
-        parsedFeatures = features;
-      } else {
-        parsedFeatures = features
-          .split(',')
-          .map((f) => f.trim())
-          .filter(Boolean);
-      }
-    }
-
-    // Parse metrics
-    let parsedMetrics = { activeUsers: '10K+', deliveryRate: '98%', engagement: '3x' };
-    if (metrics) {
-      if (typeof metrics === 'string') {
-        try {
-          parsedMetrics = JSON.parse(metrics);
-        } catch {
-          // ignore parsing error, retain defaults
-        }
-      } else if (typeof metrics === 'object') {
-        parsedMetrics = { ...parsedMetrics, ...metrics };
-      }
+    const bad = !f.name || !f.tagline || !f.category ? 'Product name, tagline, and category are required.' : problem(f);
+    if (bad) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
+      return res.status(400).json({ success: false, message: bad });
     }
 
     const product = await Product.create({
-      name: name.trim(),
-      tagline: tagline.trim(),
-      category: category.trim(),
-      description: description ? description.trim() : '',
-      badge: badge ? badge.trim() : 'Flagship',
-      icon: icon ? icon.trim() : 'Send',
-      previewType: previewType || (coverImage ? 'custom_image' : 'mail'),
-      coverImage,
-      productUrl: productUrl ? productUrl.trim() : '',
-      features: parsedFeatures,
-      metrics: parsedMetrics,
-      isFeatured: isFeatured === 'true' || isFeatured === true,
-      isPublished: isPublished === 'true' || isPublished === true || isPublished === undefined,
-      order: order ? parseInt(order, 10) : 0,
+      badge: 'Flagship',
+      icon: 'Send',
+      ...f,
+      previewType: f.previewType || (f.coverImage ? 'custom_image' : 'mail'),
+      isPublished: f.isPublished ?? true,
     });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Product created successfully.',
-      data: product,
-    });
+    return res.status(201).json({ success: true, message: 'Product created successfully.', data: product });
   } catch (error) {
+    if (req.file) await destroyCloudinaryAsset(req.file.path);
     next(error);
   }
 };
 
-// @desc    Update product
-// @route   PUT /api/products/:id
-// @access  Private (Admin)
+// @route   PUT /api/products/:id   (admin, optional coverImage file)
 export const updateProduct = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const {
-      name,
-      tagline,
-      category,
-      description,
-      badge,
-      icon,
-      previewType,
-      productUrl,
-      features,
-      metrics,
-      isFeatured,
-      isPublished,
-      order,
-    } = req.body;
-
-    const product = await Product.findById(id);
+    const product = await Product.findById(req.params.id);
     if (!product) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    if (name) product.name = name.trim();
-    if (tagline) product.tagline = tagline.trim();
-    if (category) product.category = category.trim();
-    if (description !== undefined) product.description = description.trim();
-    if (badge !== undefined) product.badge = badge.trim();
-    if (icon !== undefined) product.icon = icon.trim();
-    if (previewType !== undefined) product.previewType = previewType;
-    if (productUrl !== undefined) product.productUrl = productUrl.trim();
-    if (isFeatured !== undefined) {
-      product.isFeatured = isFeatured === 'true' || isFeatured === true;
-    }
-    if (isPublished !== undefined) {
-      product.isPublished = isPublished === 'true' || isPublished === true;
-    }
-    if (order !== undefined) {
-      product.order = parseInt(order, 10) || 0;
+    const f = productFields(req.body);
+    const bad = problem(f) || (['name', 'tagline', 'category'].some((k) => f[k] === '') ? 'Name, tagline and category cannot be empty.' : null);
+    if (bad) {
+      if (req.file) await destroyCloudinaryAsset(req.file.path);
+      return res.status(400).json({ success: false, message: bad });
     }
 
-    if (features !== undefined) {
-      if (Array.isArray(features)) {
-        product.features = features;
-      } else {
-        product.features = features
-          .split(',')
-          .map((f) => f.trim())
-          .filter(Boolean);
-      }
-    }
-
-    if (metrics !== undefined) {
-      if (typeof metrics === 'string') {
-        try {
-          product.metrics = JSON.parse(metrics);
-        } catch {
-          // ignore
-        }
-      } else if (typeof metrics === 'object') {
-        product.metrics = { ...product.metrics, ...metrics };
-      }
-    }
-
+    const oldImage = product.coverImage;
+    if (f.previewType === '') delete f.previewType;
     if (req.file) {
-      // Remove old image from Cloudinary or local uploads
-      if (product.coverImage && product.coverImage.includes('cloudinary.com')) {
-        const publicId = extractPublicId(product.coverImage);
-        if (publicId) {
-          try {
-            await cloudinary.uploader.destroy(publicId);
-          } catch (err) {
-            console.warn('[Notice]: Cloudinary destroy error:', err.message);
-          }
-        }
-      } else if (product.coverImage && product.coverImage.startsWith('/uploads/products/')) {
-        const oldPath = path.join(__dirname, '..', product.coverImage);
-        if (fs.existsSync(oldPath)) {
-          fs.unlinkSync(oldPath);
-        }
-      }
-      product.coverImage = req.file.path;
-      if (product.previewType === 'mail') {
-        product.previewType = 'custom_image';
-      }
+      f.coverImage = req.file.path;
+      if ((f.previewType || product.previewType) === 'mail') f.previewType = 'custom_image';
     }
 
+    Object.assign(product, f);
     const updated = await product.save();
+    if (req.file && oldImage && oldImage !== updated.coverImage) await destroyCloudinaryAsset(oldImage);
 
-    return res.status(200).json({
-      success: true,
-      message: 'Product updated successfully.',
-      data: updated,
-    });
+    return res.status(200).json({ success: true, message: 'Product updated successfully.', data: updated });
   } catch (error) {
+    if (req.file) await destroyCloudinaryAsset(req.file.path);
     next(error);
   }
 };
 
-// @desc    Toggle product published state
-// @route   PATCH /api/products/:id/publish
-// @access  Private (Admin)
+// @route   PATCH /api/products/:id/publish   (admin)
 export const togglePublishProduct = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const product = await Product.findById(id);
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Product not found.' });
-    }
-
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     product.isPublished = !product.isPublished;
     await product.save();
-
     return res.status(200).json({
       success: true,
       message: `Product is now ${product.isPublished ? 'Published' : 'Unpublished'}.`,
@@ -375,39 +161,14 @@ export const togglePublishProduct = async (req, res, next) => {
   }
 };
 
-// @desc    Delete product
-// @route   DELETE /api/products/:id
-// @access  Private (Admin)
+// @route   DELETE /api/products/:id   (admin)
 export const deleteProduct = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const product = await Product.findById(id);
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Product not found.' });
-    }
-
-    if (product.coverImage && product.coverImage.includes('cloudinary.com')) {
-      const publicId = extractPublicId(product.coverImage);
-      if (publicId) {
-        try {
-          await cloudinary.uploader.destroy(publicId);
-        } catch (err) {
-          console.warn('[Notice]: Cloudinary destroy error:', err.message);
-        }
-      }
-    } else if (product.coverImage && product.coverImage.startsWith('/uploads/products/')) {
-      const imgPath = path.join(__dirname, '..', product.coverImage);
-      if (fs.existsSync(imgPath)) {
-        fs.unlinkSync(imgPath);
-      }
-    }
-
-    await Product.findByIdAndDelete(id);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Product deleted successfully.',
-    });
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
+    await destroyCloudinaryAsset(product.coverImage);
+    await Product.findByIdAndDelete(product._id);
+    return res.status(200).json({ success: true, message: 'Product deleted successfully.' });
   } catch (error) {
     next(error);
   }

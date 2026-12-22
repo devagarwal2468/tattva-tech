@@ -78,6 +78,12 @@ export default function Careers({ setActivePage }) {
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
+    if (file && file.size > 4 * 1024 * 1024) {
+      setResumeFile(null);
+      e.target.value = '';
+      setError('Resume file is too large. Please upload a PDF, DOC or DOCX under 4 MB.');
+      return;
+    }
     if (file) {
       setResumeFile(file);
       if (error) setError(null);
@@ -387,7 +393,7 @@ export default function Careers({ setActivePage }) {
 
                   {/* Resume Upload File */}
                   <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Resume / CV (PDF, DOC, DOCX) *</label>
+                    <label className="block font-semibold text-slate-700 mb-1">Resume / CV (PDF, DOC, DOCX, max 4 MB) *</label>
                     <div className="flex items-center gap-3">
                       <label className="cursor-pointer flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 border-dashed border-blue-200 bg-blue-50/50 hover:bg-blue-50 transition-colors text-blue-700 w-full justify-center">
                         <Upload className="w-4 h-4 text-blue-600" />

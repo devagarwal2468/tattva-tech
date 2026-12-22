@@ -1,8 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import morgan from 'morgan';
-import path from 'path';
-import { fileURLToPath } from 'url';
 
 import authRoutes from './routes/auth.routes.js';
 import contactRoutes from './routes/contact.routes.js';
@@ -13,40 +12,76 @@ import jobRoutes from './routes/job.routes.js';
 import applicationRoutes from './routes/application.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { apiLimiter } from './middleware/rateLimits.js';
+import { connectDB, dbState } from './config/db.js';
+import { getAllowedOrigins } from './config/env.js';
 
 const app = express();
 
-// Middleware
-app.use(cors({
-  origin: '*',
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-}));
+// Behind Vercel / Render / Cloudflare: trust the first proxy so rate limits see the real client IP.
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
 
-app.use(express.json({ limit: '15mb' }));
-app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
 
-// Static uploads folder for images and resumes
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+const allowedOrigins = getAllowedOrigins();
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Requests without an Origin header (curl, server-to-server, health checks) are allowed;
+      // they cannot carry a visitor's browser session anyway (auth is a Bearer token).
+      if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ''))) return callback(null, true);
+      return callback(new Error('Not allowed by CORS'));
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: ['Content-Disposition'],
+    maxAge: 600,
+  })
+);
+
+// Files go through multer (multipart), so JSON / form bodies can stay small.
+app.use(express.json({ limit: '200kb' }));
+app.use(express.urlencoded({ extended: false, limit: '200kb' }));
 
 if (process.env.NODE_ENV !== 'test') {
-  app.use(morgan('dev'));
+  app.use(morgan(process.env.NODE_ENV === 'production' ? 'tiny' : 'dev'));
 }
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.status(200).json({
-    status: 'healthy',
+// Health check: does not need the database, reports its state.
+app.get(['/api/health', '/health', '/'], async (req, res) => {
+  let db = dbState();
+  if (db !== 'connected') {
+    try {
+      await connectDB();
+      db = dbState();
+    } catch {
+      db = 'unavailable';
+    }
+  }
+  res.status(db === 'connected' ? 200 : 503).json({
+    status: db === 'connected' ? 'healthy' : 'degraded',
+    db,
     timestamp: new Date().toISOString(),
-    service: 'Tattvaa Tech API with Admin Engine',
-    version: '2.0.0',
+    service: 'Tattva Tech API',
   });
 });
 
-// API Routes
+app.use('/api', apiLimiter);
+
+// Make sure MongoDB is connected before any route runs (important on serverless cold starts).
+app.use('/api', async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch {
+    res.status(503).json({
+      success: false,
+      message: 'Our server is temporarily unavailable. Please try again in a minute or contact us on WhatsApp.',
+    });
+  }
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/contact', contactRoutes);
 app.use('/api/projects', projectRoutes);
@@ -56,7 +91,6 @@ app.use('/api/jobs', jobRoutes);
 app.use('/api/applications', applicationRoutes);
 app.use('/api/admin', adminRoutes);
 
-// 404 & Error Handling
 app.use(notFound);
 app.use(errorHandler);
 

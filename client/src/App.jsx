@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import WhatsAppChatWidget from './components/WhatsAppChatWidget';
+import { getAdminMe } from './services/api';
 
 // Public Pages
 import Home from './pages/Home';
@@ -223,6 +224,27 @@ export default function App() {
         setIsAuthModalOpen(true);
       }
     }
+
+    // Make sure a saved session is still valid (expired / password changed elsewhere).
+    if (savedToken) {
+      getAdminMe(savedToken).catch(() => {
+        /* a 401 fires 'tattva:session-expired' below; network errors keep the session */
+      });
+    }
+  }, []);
+
+  // Any admin request that comes back 401 signs the admin out and asks to log in again.
+  useEffect(() => {
+    const onExpired = () => {
+      localStorage.removeItem('tattva_admin_token');
+      localStorage.removeItem('tattva_admin_user');
+      setAdminUser(null);
+      setAdminToken(null);
+      setIsAdminView(false);
+      setIsAuthModalOpen(true);
+    };
+    window.addEventListener('tattva:session-expired', onExpired);
+    return () => window.removeEventListener('tattva:session-expired', onExpired);
   }, []);
 
   const handleAuthSuccess = (user, token) => {
@@ -279,6 +301,7 @@ export default function App() {
           setActiveTab={setAdminTab}
           adminUser={adminUser}
           token={adminToken}
+          onTokenChange={setAdminToken}
           onLogout={handleLogout}
           onBackToPublicSite={() => setIsAdminView(false)}
         >

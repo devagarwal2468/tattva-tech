@@ -1,79 +1,82 @@
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
+import mongoose from 'mongoose';
 import Application from '../models/Application.js';
 import Job from '../models/Job.js';
 import {
   sendApplicationNotificationToHR,
   sendApplicationConfirmationToCandidate,
 } from '../utils/emailService.js';
-import { cloudinary, extractPublicId } from '../utils/fileUpload.js';
+import { cloudinary, extractPublicId, isCloudinaryUrl, destroyCloudinaryAsset } from '../utils/fileUpload.js';
+import { str, isValidEmail, isValidPhone, safeHttpUrl, searchRegex } from '../utils/security.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+export const APPLICATION_STATUSES = ['New', 'Reviewing', 'Shortlisted', 'Interview Scheduled', 'Rejected', 'Hired'];
 
 // @desc    Submit a job application with resume upload
 // @route   POST /api/applications
-// @access  Public
+// @access  Public (rate limited)
 export const submitApplication = async (req, res, next) => {
+  // If anything below rejects the application, remove the already-uploaded resume.
+  const reject = async (status, message) => {
+    if (req.file?.path) await destroyCloudinaryAsset(req.file.path, 'raw');
+    return res.status(status).json({ success: false, message });
+  };
+
   try {
-    const { jobId, jobTitle, applicantName, email, phone, portfolioUrl, coverLetter } = req.body;
+    const body = req.body || {};
+    const applicantName = str(body.applicantName, 100);
+    const email = str(body.email, 254).toLowerCase();
+    const phone = str(body.phone, 20);
+    const coverLetter = str(body.coverLetter, 3000);
+    const portfolioUrl = safeHttpUrl(body.portfolioUrl);
+    const jobIdRaw = str(body.jobId, 40);
 
-    if (!applicantName || !email || !phone || !jobTitle) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide full name, email, phone, and job title.',
-      });
+    if (!applicantName || !email || !phone) {
+      return reject(400, 'Please provide your full name, email and phone number.');
     }
+    if (!isValidEmail(email)) return reject(400, 'Please provide a valid email address.');
+    if (!isValidPhone(phone)) return reject(400, 'Please provide a valid phone number.');
+    if (portfolioUrl === null) return reject(400, 'Portfolio / LinkedIn link must start with http:// or https://');
+    if (!req.file) return reject(400, 'Please upload your resume / CV document (PDF, DOC, DOCX).');
 
-    if (!req.file) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please upload your resume / CV document (PDF, DOC, DOCX).',
-      });
+    // The job title comes from the database, not from the form, and the job must be open.
+    if (!mongoose.isValidObjectId(jobIdRaw)) return reject(400, 'Please choose a job opening to apply for.');
+    const job = await Job.findById(jobIdRaw);
+    if (!job || job.status !== 'Published') {
+      return reject(400, 'This position is no longer accepting applications.');
     }
-
-    const resumeUrl = req.file.path; // Cloudinary secure URL
 
     const application = await Application.create({
-      jobId: jobId || null,
-      jobTitle,
-      applicantName: applicantName.trim(),
-      email: email.trim().toLowerCase(),
-      phone: phone.trim(),
-      resumeUrl,
-      portfolioUrl: portfolioUrl ? portfolioUrl.trim() : '',
-      coverLetter: coverLetter ? coverLetter.trim() : '',
+      jobId: job._id,
+      jobTitle: job.title,
+      applicantName,
+      email,
+      phone,
+      resumeUrl: req.file.path,
+      portfolioUrl: portfolioUrl || '',
+      coverLetter,
       status: 'New',
     });
 
-    const emailResumeUrl = application.resumeUrl.startsWith('http')
-      ? application.resumeUrl
-      : `${req.protocol}://${req.get('host')}${application.resumeUrl}`;
-
-    // Fire email notifications in background safely
-    sendApplicationNotificationToHR({
-      applicantName: application.applicantName,
-      email: application.email,
-      phone: application.phone,
-      jobTitle: application.jobTitle,
-      resumeUrl: emailResumeUrl,
-      portfolioUrl: application.portfolioUrl,
-      coverLetter: application.coverLetter,
-    }).catch((err) => console.warn('[Notice]: HR email notification error:', err.message));
-
-    sendApplicationConfirmationToCandidate({
-      applicantName: application.applicantName,
-      email: application.email,
-      jobTitle: application.jobTitle,
-    }).catch((err) => console.warn('[Notice]: Candidate email notification error:', err.message));
+    // Best-effort emails, awaited so they finish before a serverless function is frozen.
+    await Promise.allSettled([
+      sendApplicationNotificationToHR({
+        applicantName,
+        email,
+        phone,
+        jobTitle: job.title,
+        resumeUrl: application.resumeUrl,
+        portfolioUrl: application.portfolioUrl,
+        coverLetter,
+      }),
+      sendApplicationConfirmationToCandidate({ applicantName, email, jobTitle: job.title }),
+    ]);
 
     return res.status(201).json({
       success: true,
       message: 'Your application has been submitted successfully! We have sent you a confirmation email.',
-      data: application,
+      data: { id: application._id, jobTitle: application.jobTitle, createdAt: application.createdAt },
     });
   } catch (error) {
+    if (req.file?.path) await destroyCloudinaryAsset(req.file.path, 'raw');
     next(error);
   }
 };
@@ -83,27 +86,16 @@ export const submitApplication = async (req, res, next) => {
 // @access  Private (Admin)
 export const getApplicationsAdmin = async (req, res, next) => {
   try {
-    const { status, search, jobId } = req.query;
-
+    const status = str(req.query.status, 40);
+    const jobId = str(req.query.jobId, 40);
     const query = {};
-    if (status && status !== 'All') {
-      query.status = status;
-    }
-    if (jobId) {
-      query.jobId = jobId;
-    }
-    if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
-      query.$or = [{ applicantName: regex }, { email: regex }, { jobTitle: regex }, { phone: regex }];
-    }
+    if (status && status !== 'All' && APPLICATION_STATUSES.includes(status)) query.status = status;
+    if (jobId && mongoose.isValidObjectId(jobId)) query.jobId = jobId;
+    const regex = searchRegex(req.query.search);
+    if (regex) query.$or = [{ applicantName: regex }, { email: regex }, { jobTitle: regex }, { phone: regex }];
 
-    const applications = await Application.find(query).sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      count: applications.length,
-      data: applications,
-    });
+    const applications = await Application.find(query).sort({ createdAt: -1 }).limit(1000);
+    return res.status(200).json({ success: true, count: applications.length, data: applications });
   } catch (error) {
     next(error);
   }
@@ -114,41 +106,21 @@ export const getApplicationsAdmin = async (req, res, next) => {
 // @access  Private (Admin)
 export const updateApplicationStatus = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const { status, adminNotes } = req.body;
-
-    const validStatuses = [
-      'New',
-      'Reviewing',
-      'Shortlisted',
-      'Interview Scheduled',
-      'Rejected',
-      'Hired',
-    ];
-
-    if (status && !validStatuses.includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: `Invalid status. Must be one of: ${validStatuses.join(', ')}`,
-      });
+    const { status, adminNotes } = req.body || {};
+    if (status !== undefined && !APPLICATION_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${APPLICATION_STATUSES.join(', ')}` });
     }
 
-    const updateFields = {};
-    if (status) updateFields.status = status;
-    if (adminNotes !== undefined) updateFields.adminNotes = adminNotes;
+    const update = {};
+    if (status !== undefined) update.status = status;
+    if (adminNotes !== undefined) update.adminNotes = str(adminNotes, 5000);
 
-    const application = await Application.findByIdAndUpdate(id, updateFields, {
-      new: true,
-      runValidators: true,
-    });
-
-    if (!application) {
-      return res.status(404).json({ success: false, message: 'Application not found.' });
-    }
+    const application = await Application.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
+    if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });
 
     return res.status(200).json({
       success: true,
-      message: `Application updated to ${status}.`,
+      message: status ? `Application updated to ${status}.` : 'Application updated.',
       data: application,
     });
   } catch (error) {
@@ -156,120 +128,60 @@ export const updateApplicationStatus = async (req, res, next) => {
   }
 };
 
-// @desc    Delete application
+// @desc    Delete application (and its resume file)
 // @route   DELETE /api/applications/:id
 // @access  Private (Admin)
 export const deleteApplication = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const application = await Application.findById(id);
-    if (!application) {
-      return res.status(404).json({ success: false, message: 'Application not found.' });
-    }
+    const application = await Application.findById(req.params.id);
+    if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });
 
-    // Clean up resume from Cloudinary or local uploads
-    if (application.resumeUrl && application.resumeUrl.includes('cloudinary.com')) {
-      const publicId = extractPublicId(application.resumeUrl);
-      if (publicId) {
-        try {
-          await cloudinary.uploader.destroy(publicId, { resource_type: 'raw' });
-        } catch (err) {
-          console.warn('[Notice]: Cloudinary resume destroy error:', err.message);
-        }
-      }
-    } else if (application.resumeUrl && application.resumeUrl.startsWith('/uploads/resumes/')) {
-      const localPath = path.join(__dirname, '..', application.resumeUrl);
-      if (fs.existsSync(localPath)) {
-        fs.unlinkSync(localPath);
-      }
-    }
+    await destroyCloudinaryAsset(application.resumeUrl, 'raw');
+    await Application.findByIdAndDelete(application._id);
 
-    await Application.findByIdAndDelete(id);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Application record deleted successfully.',
-    });
+    return res.status(200).json({ success: true, message: 'Application record deleted successfully.' });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Download applicant resume file securely
+// @desc    Download applicant resume file (admin only, streamed through the API)
 // @route   GET /api/applications/:id/resume
 // @access  Private (Admin)
 export const downloadResume = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const application = await Application.findById(req.params.id);
+    if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });
 
-    const application = await Application.findById(id);
-    if (!application) {
-      return res.status(404).json({ success: false, message: 'Application not found.' });
-    }
-    if (!application.resumeUrl) {
-      return res.status(404).json({ success: false, message: 'No resume on file for this applicant.' });
+    // Only files we uploaded to Cloudinary are fetched — never an arbitrary URL (no SSRF).
+    if (!application.resumeUrl || !isCloudinaryUrl(application.resumeUrl)) {
+      return res.status(404).json({ success: false, message: 'No downloadable resume on file for this applicant.' });
     }
 
-    // If stored on Cloudinary (or any remote HTTP URL)
-    if (application.resumeUrl.startsWith('http://') || application.resumeUrl.startsWith('https://')) {
-      let downloadUrl = application.resumeUrl;
+    const publicId = extractPublicId(application.resumeUrl);
+    const signedUrl = publicId
+      ? cloudinary.utils.private_download_url(publicId, '', { resource_type: 'raw', type: 'upload' })
+      : null;
 
-      // If stored on Cloudinary, generate a signed download URL to bypass restrictive delivery ACLs
-      if (application.resumeUrl.includes('cloudinary.com')) {
-        const publicId = extractPublicId(application.resumeUrl);
-        if (publicId) {
-          downloadUrl = cloudinary.utils.private_download_url(publicId, '', {
-            resource_type: 'raw',
-            type: 'upload',
-          });
-        }
-      }
-
-      let fileResponse = await fetch(downloadUrl);
-      if (!fileResponse.ok && downloadUrl !== application.resumeUrl) {
-        fileResponse = await fetch(application.resumeUrl);
-      }
-
-      if (!fileResponse.ok) {
-        return res.status(fileResponse.status).json({
-          success: false,
-          message: 'Failed to retrieve resume file from cloud storage.',
-        });
-      }
-
-      const contentType = fileResponse.headers.get('content-type') || 'application/pdf';
-      const parsedUrl = new URL(application.resumeUrl);
-      let filename = path.basename(parsedUrl.pathname);
-      if (!filename || filename.length < 3) {
-        filename = `${application.applicantName.replace(/[^a-zA-Z0-9]/g, '_')}_resume.pdf`;
-      }
-
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-
-      const arrayBuffer = await fileResponse.arrayBuffer();
-      return res.send(Buffer.from(arrayBuffer));
+    let fileResponse = signedUrl ? await fetch(signedUrl) : null;
+    if (!fileResponse || !fileResponse.ok) fileResponse = await fetch(application.resumeUrl);
+    if (!fileResponse.ok) {
+      return res.status(502).json({ success: false, message: 'Could not retrieve the resume from cloud storage.' });
     }
 
-    // Fallback: Legacy local file storage
-    const resumesDir = path.resolve(path.join(__dirname, '..', 'uploads', 'resumes'));
-    const filename = path.basename(application.resumeUrl);
-    const filePath = path.resolve(path.join(resumesDir, filename));
+    const ext = (new URL(application.resumeUrl).pathname.match(/\.(pdf|docx?)$/i) || ['.pdf'])[0].toLowerCase();
+    const safeName = `${application.applicantName.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 60) || 'applicant'}_resume${ext}`;
+    const contentType =
+      ext === '.pdf'
+        ? 'application/pdf'
+        : ext === '.doc'
+          ? 'application/msword'
+          : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-    // Path traversal guard
-    if (!filePath.startsWith(resumesDir + path.sep) && filePath !== resumesDir) {
-      return res.status(400).json({ success: false, message: 'Invalid file path.' });
-    }
-
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, message: 'Resume file not found on server.' });
-    }
-
-    return res.download(filePath, filename, (err) => {
-      if (err && !res.headersSent) {
-        next(err);
-      }
-    });
+    res.setHeader('Content-Type', contentType);
+    res.attachment(safeName);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(Buffer.from(await fileResponse.arrayBuffer()));
   } catch (error) {
     next(error);
   }

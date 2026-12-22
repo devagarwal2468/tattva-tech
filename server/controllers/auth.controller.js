@@ -1,126 +1,44 @@
-import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
+import { signToken } from '../middleware/auth.js';
+import { str } from '../utils/security.js';
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET || 'tattva_tech_ultra_secure_jwt_secret_key_2026', {
-    expiresIn: '7d',
-  });
-};
+// A real bcrypt hash used to keep the response time the same whether or not the email exists.
+const DUMMY_HASH = '$2b$12$YqZ.RhmGEeskV6RNxK8QVuih.sBmMyZHBzAb4BlX.y3FrPN57ViRy';
 
-// @desc    Register a new admin
-// @route   POST /api/auth/register
-// @access  Public
-export const registerAdmin = async (req, res, next) => {
-  try {
-    const { name, email, password } = req.body;
+const publicUser = (user) => ({ id: user._id, name: user.name, email: user.email, role: user.role });
 
-    if (!name || !email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide name, email, and password.',
-      });
-    }
-
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
-    if (existingUser) {
-      return res.status(400).json({
-        success: false,
-        message: 'An account with this email already exists.',
-      });
-    }
-
-    const user = await User.create({
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      password,
-      role: 'admin',
-    });
-
-    const token = generateToken(user._id);
-
-    return res.status(201).json({
-      success: true,
-      message: 'Admin account created successfully.',
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+// There is deliberately no public "register" endpoint. Admin accounts are created
+// from the server with:  npm run create-admin  (see DEPLOY.md).
 
 // @desc    Login admin
 // @route   POST /api/auth/login
-// @access  Public
+// @access  Public (rate limited)
 export const loginAdmin = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const email = str(req.body?.email, 254).toLowerCase();
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide email and password.',
-      });
+      return res.status(400).json({ success: false, message: 'Please provide email and password.' });
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
-    let user = await User.findOne({ email: normalizedEmail });
-
-    // Also check alternate spelling if not found
+    const user = await User.findOne({ email });
     if (!user) {
-      if (normalizedEmail === 'admin@tattvaatech.com') {
-        user = await User.findOne({ email: 'admin@tattvatech.com' });
-      } else if (normalizedEmail === 'admin@tattvatech.com') {
-        user = await User.findOne({ email: 'admin@tattvaatech.com' });
-      }
-    }
-
-    // Seed default admin if user tries logging in with default credentials and DB is empty
-    const isDefaultCredentials =
-      (normalizedEmail === 'admin@tattvaatech.com' || normalizedEmail === 'admin@tattvatech.com') &&
-      password === 'admin123';
-
-    if (!user && isDefaultCredentials) {
-      user = await User.create({
-        name: 'Tattvaa Administrator',
-        email: normalizedEmail,
-        password: 'admin123',
-        role: 'admin',
-      });
-    }
-
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password.',
-      });
+      await bcrypt.compare(password, DUMMY_HASH);
+      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
     }
 
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
-      return res.status(401).json({
-        success: false,
-        message: 'Invalid email or password.',
-      });
+      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
     }
-
-    const token = generateToken(user._id);
 
     return res.status(200).json({
       success: true,
       message: 'Login successful.',
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-      },
+      token: signToken(user),
+      user: publicUser(user),
     });
   } catch (error) {
     next(error);
@@ -131,62 +49,44 @@ export const loginAdmin = async (req, res, next) => {
 // @route   GET /api/auth/me
 // @access  Private
 export const getMe = async (req, res) => {
-  return res.status(200).json({
-    success: true,
-    user: req.user,
-  });
+  return res.status(200).json({ success: true, user: publicUser(req.user) });
 };
 
-// @desc    Change the current admin password
+// @desc    Change the current admin password (logs out all other sessions)
 // @route   POST /api/auth/change-password
 // @access  Private
 export const changeAdminPassword = async (req, res, next) => {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body || {};
 
-    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide your current password and a new password.',
-      });
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
+      return res.status(400).json({ success: false, message: 'Please provide your current password and a new password.' });
     }
-
-    if (newPassword.length < 6) {
-      return res.status(400).json({
-        success: false,
-        message: 'New password must be at least 6 characters.',
-      });
+    if (newPassword.length < 10 || newPassword.length > 200) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 10 characters.' });
     }
-
     if (currentPassword === newPassword) {
-      return res.status(400).json({
-        success: false,
-        message: 'Your new password must be different from your current password.',
-      });
+      return res.status(400).json({ success: false, message: 'Your new password must be different from your current password.' });
     }
 
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(req.user._id);
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'Admin account not found.',
-      });
+      return res.status(404).json({ success: false, message: 'Admin account not found.' });
     }
-
-    const isCurrentPasswordValid = await user.matchPassword(currentPassword);
-    if (!isCurrentPasswordValid) {
-      return res.status(401).json({
-        success: false,
-        message: 'Current password is incorrect.',
-      });
+    if (!(await user.matchPassword(currentPassword))) {
+      // 400 (not 401): a wrong current password must not look like an expired session.
+      return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
     }
 
     user.password = newPassword;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
     return res.status(200).json({
       success: true,
       message: 'Password changed successfully.',
+      token: signToken(user), // fresh token for this browser; older sessions are now invalid
+      user: publicUser(user),
     });
   } catch (error) {
     next(error);
