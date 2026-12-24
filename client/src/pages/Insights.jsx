@@ -136,6 +136,8 @@ As speed increases, automated continuous security scanning, automated linting, a
     const loadData = async () => {
       try {
         setLoading(true);
+        // Visible straight away, so the section is never empty while a sleeping server wakes up.
+        setArticles((current) => (current.length > 0 ? current : defaultFallback));
         const data = await fetchPublicInsights();
         if (data && data.length > 0) {
           setArticles(data);

@@ -15,6 +15,7 @@ import {
 import confetti from 'canvas-confetti';
 import { sendContactMessage } from '../services/contactService';
 import { siteConfig } from '../config/siteConfig';
+import useSlowHint, { WAKING_MESSAGE } from '../hooks/useSlowHint';
 import './Contact.css';
 
 // Same limits and email rule as the API, so visitors see a problem before sending.
@@ -31,6 +32,7 @@ export default function Contact() {
   });
 
   const [loading, setLoading] = useState(false);
+  const slowSend = useSlowHint(loading);
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState(null);
   // true when the message could not be sent (server/network), so we also offer WhatsApp
@@ -412,6 +414,9 @@ export default function Contact() {
                       </>
                     )}
                   </button>
+                  {slowSend && (
+                    <p className="mt-2 text-center text-xs text-slate-500" role="status">{WAKING_MESSAGE}</p>
+                  )}
                 </div>
 
               </form>

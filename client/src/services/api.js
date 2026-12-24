@@ -46,6 +46,16 @@ const parseJson = async (res) => {
 
 export const API_BASE_URL = API_BASE;
 
+// Called once when the site opens: a free backend that sleeps when idle starts waking up
+// while the visitor reads the page, so their first real request is answered quickly.
+// Fire-and-forget: errors are ignored, nothing waits for it.
+let wakeStarted = false;
+export const wakeServer = () => {
+  if (wakeStarted || typeof fetch !== 'function') return;
+  wakeStarted = true;
+  fetch(`${API_BASE}/health`, { cache: 'no-store' }).catch(() => {});
+};
+
 const getHeaders = (token, isFormData = false) => {
   const headers = {};
   if (!isFormData) {

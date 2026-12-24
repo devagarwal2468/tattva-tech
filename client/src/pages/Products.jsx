@@ -70,6 +70,8 @@ export default function Products({ setActivePage }) {
     const loadData = async () => {
       try {
         setLoading(true);
+        // Visible straight away, so the section is never empty while a sleeping server wakes up.
+        setProductsList((current) => (current.length > 0 ? current : defaultFallback));
         const data = await fetchPublicProducts();
         if (cancelled) return;
         setProductsList(Array.isArray(data) && data.length > 0 ? data : defaultFallback);

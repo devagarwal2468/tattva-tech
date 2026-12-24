@@ -19,6 +19,7 @@ import {
 import confetti from 'canvas-confetti';
 import { fetchPublicJobs, submitJobApplication } from '../services/api';
 import Modal from '../components/Modal';
+import useSlowHint, { WAKING_MESSAGE } from '../hooks/useSlowHint';
 
 const MAX_RESUME_BYTES = 4 * 1024 * 1024; // same limit as the API
 const RESUME_EXTENSIONS = /\.(pdf|docx?)$/i;
@@ -55,6 +56,8 @@ export default function Careers({ setActivePage }) {
   const [expandedJobId, setExpandedJobId] = useState(null);
   const [selectedJob, setSelectedJob] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const slowLoad = useSlowHint(loading);
+  const slowSubmit = useSlowHint(submitting);
   const [applicationSubmitted, setApplicationSubmitted] = useState(false);
   const [error, setError] = useState(null);
   const [invalidField, setInvalidField] = useState(null);
@@ -324,6 +327,7 @@ export default function Careers({ setActivePage }) {
             <div className="py-20 text-center text-xs text-slate-500 flex flex-col items-center gap-2" role="status">
               <RefreshCw className="w-7 h-7 animate-spin text-blue-600" aria-hidden="true" />
               <span>Loading open positions...</span>
+              {slowLoad && <span className="max-w-xs">{WAKING_MESSAGE}</span>}
             </div>
           ) : loadError ? (
             <div className="bg-white rounded-3xl p-12 border border-slate-200 text-center text-slate-500 space-y-3" role="alert">
@@ -635,6 +639,9 @@ export default function Careers({ setActivePage }) {
                       </>
                     )}
                   </button>
+                  {slowSubmit && (
+                    <p className="mt-2 text-center text-xs text-slate-500" role="status">{WAKING_MESSAGE}</p>
+                  )}
                 </div>
               </form>
             </div>

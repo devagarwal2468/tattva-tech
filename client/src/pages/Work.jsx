@@ -13,6 +13,7 @@ import {
   FolderGit2,
 } from 'lucide-react';
 import { fetchPublicProjects } from '../services/api';
+import useSlowHint, { WAKING_MESSAGE } from '../hooks/useSlowHint';
 import Modal from '../components/Modal';
 import './Work.css';
 
@@ -20,6 +21,7 @@ export default function Work({ setActivePage }) {
   const [activeFilter, setActiveFilter] = useState('All');
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
+  const slowLoad = useSlowHint(loading);
   const [selectedCaseStudy, setSelectedCaseStudy] = useState(null);
 
   const filters = ['All', 'Web Apps', 'Mobile Apps', 'SaaS Products', 'AI Solutions'];
@@ -228,6 +230,7 @@ export default function Work({ setActivePage }) {
           <div className="py-24 text-center text-xs text-slate-500 flex flex-col items-center gap-2" role="status">
             <RefreshCw className="w-7 h-7 animate-spin text-blue-600" aria-hidden="true" />
             <span>Loading our work...</span>
+            {slowLoad && <span className="max-w-xs">{WAKING_MESSAGE}</span>}
           </div>
         ) : loadError ? (
           <div className="py-20 text-center text-slate-500 bg-white rounded-3xl border border-slate-200 mt-10 p-8 space-y-3" role="alert">
